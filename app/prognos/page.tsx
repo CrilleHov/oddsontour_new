@@ -21,6 +21,7 @@ import {
   ResponsiveContainer,
   Cell,
 } from "recharts"
+import { isCompetitionCompleted } from "@/lib/competition-status"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -270,9 +271,12 @@ export default function PrognosisPage() {
       playerStats.set(r.spelare, cur)
     }
 
-    // Count unique dates (competitions played)
-    const playedDates = Array.from(new Set(yearRows.map((r) => r.tavling)))
-    const playedComps = playedDates.length
+    // Klara tävlingar = har resultat ELLER datumet har passerat.
+    // Lagtävlingar/final utan individuella poäng räknas då inte som "kvar".
+    const resultDates = Array.from(new Set(yearRows.map((r) => r.tavling)))
+    const playedComps = yearComps.filter((c) =>
+      isCompetitionCompleted(c.datum, resultDates)
+    ).length
 
     // Generate prognosis
     const prognosisData: PlayerPrognosis[] = Array.from(playerStats.entries())

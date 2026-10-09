@@ -21,6 +21,7 @@ import {
   Trophy,
   Users,
 } from "lucide-react"
+import { isCompetitionCompleted } from "@/lib/competition-status"
 
 const SEASON_YEAR = 2026
 const FALLBACK_FINAL_DATE = "2026-09-12"
@@ -310,7 +311,9 @@ export default function CountdownPage() {
       leader,
       reigningChampion,
       progress,
-      playedCount: playedDates.length,
+      playedCount: competitionsThisSeason.filter((c) =>
+        isCompetitionCompleted(c.datum, playedDates, today)
+      ).length,
       totalCount: competitionsThisSeason.length,
     }
   }, [competitions, lbRows, winners, now])
@@ -789,7 +792,7 @@ function CompetitionTimeline({
   return (
     <div className="flex flex-col gap-3">
       {competitions.map((competition) => {
-        const hasBeenPlayed = playedDates.includes(competition.datum)
+        const hasBeenPlayed = isCompetitionCompleted(competition.datum, playedDates)
         const isFinal = competition.datum === finalDateString
         const major = isMajor(competition.major)
 

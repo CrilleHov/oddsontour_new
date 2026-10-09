@@ -26,6 +26,7 @@ import {
   Swords,
   BarChart3,
 } from "lucide-react"
+import { isCompetitionCompleted } from "@/lib/competition-status"
 
 const SEASON_YEAR = 2026
 
@@ -517,7 +518,7 @@ export default function HomePage() {
         <StatCard
           loading={loading}
           title="Spelade deltävlingar"
-          value={`${dashboard.playedDates.length}/${dashboard.competitionsThisSeason.length}`}
+          value={`${dashboard.competitionsThisSeason.filter((c) => isCompetitionCompleted(c.datum, dashboard.playedDates)).length}/${dashboard.competitionsThisSeason.length}`}
           sub="Registrerade resultat av årets schema"
           icon={Flag}
           href="/spelschema"

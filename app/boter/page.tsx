@@ -93,6 +93,7 @@ const PLAYERS_TABLE = "spelare"
 const FEES_TABLE = "fees"
 const TOT_TABLE = "tot_böter"
 const COMPETITIONS_TABLE = "competitions"
+const LEADERBOARD_TABLE = "leaderboard"
 
 const ALLA_TAVLINGAR = "alla"
 
@@ -200,6 +201,8 @@ export default function BoterPage() {
   const [error, setError] = useState<string | null>(null)
   const [formFees, setFormFees] = useState<Record<string, number>>({})
   const [formRules, setFormRules] = useState<Record<string, Record<string, number>>>({})
+  // Vilka tävlingar varje spelare deltog i (placering > 0), nyckel "datum|spelare"
+  const [participation, setParticipation] = useState<Set<string>>(new Set())
   const [detailPlayer, setDetailPlayer] = useState<string | null>(null)
   const [password, setPassword] = useState("")
   const [submitting, setSubmitting] = useState(false)
@@ -214,6 +217,7 @@ export default function BoterPage() {
       { data: compData, error: compError },
       { data: totData, error: totError },
       { data: allFeesData, error: allFeesError },
+      { data: lbData, error: lbError },
     ] = await Promise.all([
       supabase
         .from(PLAYERS_TABLE)
@@ -231,12 +235,26 @@ export default function BoterPage() {
       supabase
         .from(FEES_TABLE)
         .select("spelare, belopp:bötesbelopp, ar, tavling_datum, regler"),
+
+      supabase
+        .from(LEADERBOARD_TABLE)
+        .select("tavling:tävling, spelare, placering")
+        .gt("placering", 0),
     ])
 
     if (playersError) throw playersError
     if (compError) throw compError
     if (totError) throw totError
     if (allFeesError) throw allFeesError
+    if (lbError) throw lbError
+
+    setParticipation(
+      new Set(
+        ((lbData ?? []) as unknown as { tavling: string; spelare: string }[]).map(
+          (r) => `${String(r.tavling).slice(0, 10)}|${r.spelare}`
+        )
+      )
+    )
 
     const active = ((playersData ?? []) as PlayerRow[])
       .filter((p) => isActive(p.aktiv))
@@ -459,7 +477,21 @@ export default function BoterPage() {
   const hallOfShame = useMemo((): ShameRow[] => {
     const totalMap = new Map<string, number>()
     const yearMap = new Map<string, Set<number>>()
+    // Summa böter som är registrerade per tävling (rader med tavling_datum)
+    const perCompSumMap = new Map<string, number>()
     const compMap = new Map<string, Set<string>>()
+
+    // Tävlingar där böter har registrerats per spelare. Endast dessa kan ge
+    // ett rättvist snitt per tävling – äldre böter ligger som årsklumpar.
+    const registeredDates = new Set(
+      allFees.filter((f) => f.tavling_datum).map((f) => f.tavling_datum as string)
+    )
+
+    const addComp = (spelare: string, datum: string) => {
+      const set = compMap.get(spelare) ?? new Set<string>()
+      set.add(datum)
+      compMap.set(spelare, set)
+    }
 
     for (const f of allFees) {
       if (f.belopp <= 0) continue
@@ -471,9 +503,16 @@ export default function BoterPage() {
       yearMap.set(f.spelare, yearSet)
 
       if (f.tavling_datum) {
-        const compSet = compMap.get(f.spelare) ?? new Set<string>()
-        compSet.add(f.tavling_datum)
-        compMap.set(f.spelare, compSet)
+        perCompSumMap.set(f.spelare, (perCompSumMap.get(f.spelare) ?? 0) + f.belopp)
+        addComp(f.spelare, f.tavling_datum)
+      }
+    }
+
+    // Spelare som deltog i en registrerad tävling men fick 0 kr räknas också
+    // i nämnaren, annars blir snittet för högt.
+    for (const datum of registeredDates) {
+      for (const spelare of totalMap.keys()) {
+        if (participation.has(`${datum}|${spelare}`)) addComp(spelare, datum)
       }
     }
 
@@ -481,6 +520,7 @@ export default function BoterPage() {
       .map(([spelare, total]) => {
         const antalAr = yearMap.get(spelare)?.size ?? 1
         const antalTavlingar = compMap.get(spelare)?.size ?? 0
+        const perCompSum = perCompSumMap.get(spelare) ?? 0
 
         return {
           spelare,
@@ -488,11 +528,11 @@ export default function BoterPage() {
           antalAr,
           antalTavlingar,
           snittPerAr: total / antalAr,
-          snittPerTavling: antalTavlingar > 0 ? total / antalTavlingar : 0,
+          snittPerTavling: antalTavlingar > 0 ? perCompSum / antalTavlingar : 0,
         }
       })
       .sort((a, b) => b.total - a.total)
-  }, [allFees])
+  }, [allFees, participation])
 
   const chartData = useMemo(
     () => totals.rows.map((r) => ({ name: r.spelare, value: r.total })),
@@ -1134,7 +1174,9 @@ function StatCard({
 
 function shameSubtitle(r: ShameRow) {
   if (r.antalTavlingar > 0) {
-    return `~${money(Math.round(r.snittPerTavling))}/tävling · ${r.antalTavlingar} tävlingar`
+    return `~${money(Math.round(r.snittPerTavling))}/tävling (${r.antalTavlingar} reg.) · ~${money(
+      Math.round(r.snittPerAr)
+    )}/år`
   }
 
   return `~${money(Math.round(r.snittPerAr))}/år · ${r.antalAr} år`

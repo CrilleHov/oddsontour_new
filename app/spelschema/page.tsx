@@ -25,6 +25,7 @@ import {
   Trophy,
   Users,
 } from "lucide-react"
+import { isCompetitionCompleted } from "@/lib/competition-status"
 
 type CompetitionRow = {
   datum: string
@@ -238,7 +239,7 @@ export default function SpelschemaPage() {
   }, [supabase, selectedYear])
 
   const dashboard = useMemo(() => {
-    const playedDates = new Set(
+    const resultDates = new Set(
       lbRows
         .filter((r) => Number(r.placering ?? 0) > 0)
         .map((r) => r.tavling)
@@ -258,11 +259,18 @@ export default function SpelschemaPage() {
       return da - db
     })
 
+    // Klar = har resultat ELLER datumet har passerat (täcker lagtävlingar/final)
+    const playedDates = new Set(
+      sorted
+        .filter((c) => isCompetitionCompleted(c.datum, resultDates))
+        .map((c) => c.datum)
+    )
+
     const nextCompetition =
       sorted.find((c) => isTodayOrFuture(c.datum) && !playedDates.has(c.datum)) ?? null
 
     const latestPlayedDate =
-      [...playedDates].sort((a, b) => {
+      [...resultDates].sort((a, b) => {
         const da = toDate(a)?.getTime() ?? 0
         const db = toDate(b)?.getTime() ?? 0
         return db - da
