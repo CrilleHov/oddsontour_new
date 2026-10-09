@@ -36,6 +36,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
+import { isMajor } from "@/lib/dates"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -127,10 +128,6 @@ function shortCourseName(name: string) {
   return name.length > 16 ? `${name.slice(0, 14)}…` : name
 }
 
-function isMajor(value: string | null | undefined) {
-  if (!value) return false
-  return ["ja", "true", "1", "major"].includes(value.toLowerCase())
-}
 
 function chartColor(index: number) {
   return COLORS[index % COLORS.length]

@@ -25,10 +25,26 @@ import {
   Loader2,
   Swords,
   BarChart3,
+  Sparkles,
 } from "lucide-react"
 import { isCompetitionCompleted } from "@/lib/competition-status"
-
-const SEASON_YEAR = 2026
+import {
+  compareDateStrings,
+  daysBetween,
+  formatShortDate as formatDate,
+  isMajor,
+  moneyFormatter,
+  startOfDay,
+  toDate,
+  yearFromDate,
+} from "@/lib/dates"
+import {
+  competitionsForYear,
+  raceName,
+  reigningChampion as findReigningChampion,
+  resolveSeason,
+  type SeasonPhase,
+} from "@/lib/season"
 
 type LBRow = {
   tavling: string
@@ -76,46 +92,6 @@ type StandingRow = {
   tavlingar: number
   vinster: number
   senastePlacering: number | null
-}
-
-const moneyFormatter = new Intl.NumberFormat("sv-SE", {
-  style: "currency",
-  currency: "SEK",
-  maximumFractionDigits: 0,
-})
-
-const dateFormatter = new Intl.DateTimeFormat("sv-SE", {
-  day: "numeric",
-  month: "short",
-})
-
-function toDate(value: string | null | undefined): Date | null {
-  if (!value) return null
-  return new Date(`${value}T00:00:00`)
-}
-
-function isDateInSeason(value: string | null | undefined, year: number) {
-  const d = toDate(value)
-  return d ? d.getFullYear() === year : false
-}
-
-function formatDate(value: string | null | undefined) {
-  const d = toDate(value)
-  if (!d) return "Okänt datum"
-  return dateFormatter.format(d)
-}
-
-function daysBetween(from: Date, to: Date) {
-  const start = new Date(from)
-  start.setHours(0, 0, 0, 0)
-  const end = new Date(to)
-  end.setHours(0, 0, 0, 0)
-  return Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
-}
-
-function isMajor(value: string | null | undefined) {
-  if (!value) return false
-  return ["ja", "true", "1", "major"].includes(value.toLowerCase())
 }
 
 export default function HomePage() {
@@ -214,28 +190,26 @@ export default function HomePage() {
 
   const dashboard = useMemo(() => {
     const today = new Date()
+    const season = resolveSeason(competitions, today)
+
+    // Innan nya säsongen startat visas föregående säsongs slutställning
+    const standingsYear =
+      season.phase === "kommande" && season.previousYear !== null
+        ? season.previousYear
+        : season.year
 
     const rowsThisSeason = lbRows.filter(
-      (r) => isDateInSeason(r.tavling, SEASON_YEAR) && Number(r.placering ?? 0) > 0
+      (r) => yearFromDate(r.tavling) === standingsYear && Number(r.placering ?? 0) > 0
     )
 
-    const competitionsThisSeason = competitions
-      .filter((c) => {
-        if (c.ar) return Number(c.ar) === SEASON_YEAR
-        return isDateInSeason(c.datum, SEASON_YEAR)
-      })
-      .sort((a, b) => {
-        const da = toDate(a.datum)?.getTime() ?? 0
-        const db = toDate(b.datum)?.getTime() ?? 0
-        return da - db
-      })
+    const competitionsThisSeason = season.competitions
+    const standingsCompetitions =
+      standingsYear === season.year
+        ? competitionsThisSeason
+        : competitionsForYear(competitions, standingsYear)
 
     const playedDates = Array.from(new Set(rowsThisSeason.map((r) => r.tavling))).sort(
-      (a, b) => {
-        const da = toDate(a)?.getTime() ?? 0
-        const db = toDate(b)?.getTime() ?? 0
-        return da - db
-      }
+      compareDateStrings
     )
 
     const latestCompetitionDate = playedDates.at(-1) ?? null
@@ -278,22 +252,25 @@ export default function HomePage() {
 
     const leader = standings[0] ?? null
 
+    const todayStart = startOfDay(today)
     const nextCompetition =
       competitionsThisSeason.find((c) => {
         const d = toDate(c.datum)
         if (!d) return false
-        const hasBeenPlayed = playedDates.includes(c.datum)
-        return d >= new Date(today.getFullYear(), today.getMonth(), today.getDate()) && !hasBeenPlayed
+        return d >= todayStart && !playedDates.includes(c.datum)
       }) ?? null
 
-    const finalCompetition = competitionsThisSeason.at(-1) ?? null
-    const firstCompetition = competitionsThisSeason.at(0) ?? null
+    const finalCompetition = season.final
+    const firstCompetition = season.first
     const finalDate = toDate(finalCompetition?.datum)
     const firstDate = toDate(firstCompetition?.datum)
     const daysToFinal = finalDate ? daysBetween(today, finalDate) : null
+    const daysToStart = firstDate ? daysBetween(today, firstDate) : null
 
-    // Season progress: how far through from first to final
+    // Säsongsprogress: hur långt från första tävlingen till finalen
     const seasonProgress = (() => {
+      if (season.phase === "avgjord") return 100
+      if (season.phase === "kommande") return 0
       if (!firstDate || !finalDate) return null
       const total = daysBetween(firstDate, finalDate)
       if (total <= 0) return 100
@@ -302,17 +279,10 @@ export default function HomePage() {
     })()
 
     const latestFineTotal = fineTotals
-      .filter((r) => isDateInSeason(r.datum, SEASON_YEAR))
-      .sort((a, b) => {
-        const da = toDate(a.datum)?.getTime() ?? 0
-        const db = toDate(b.datum)?.getTime() ?? 0
-        return db - da
-      })[0]
+      .filter((r) => yearFromDate(r.datum) === standingsYear)
+      .sort((a, b) => compareDateStrings(b.datum, a.datum))[0]
 
-    const finesThisSeason = fines.filter((f) => {
-      if (f.ar === null || f.ar === undefined) return true
-      return Number(f.ar) === SEASON_YEAR
-    })
+    const finesThisSeason = fines.filter((f) => Number(f.ar) === standingsYear)
 
     const calculatedFineTotal = finesThisSeason.reduce(
       (sum, f) => sum + Number(f.botesbelopp ?? 0),
@@ -332,28 +302,44 @@ export default function HomePage() {
         .map(([spelare, belopp]) => ({ spelare, belopp }))
         .sort((a, b) => b.belopp - a.belopp)[0] ?? null
 
-    const reigningChampion =
-      winners.find((w) => Number(w.ar) < SEASON_YEAR) ?? winners[0] ?? null
+    const reigningChampion = findReigningChampion(winners, season.year)
+    const seasonChampion =
+      season.phase === "avgjord"
+        ? winners.find((w) => Number(w.ar) === season.year) ?? null
+        : null
 
     const activePlayers = players.filter((p) => Number(p.aktiv ?? 0) === 1).length
 
+    const playedCount = standingsCompetitions.filter((c) =>
+      isCompetitionCompleted(c.datum, playedDates, today)
+    ).length
+
     return {
+      seasonYear: season.year,
+      phase: season.phase as SeasonPhase,
+      standingsYear,
+      race: raceName(season.year, season.final, winners),
       standings,
       leader,
       rowsThisSeason,
       competitionsThisSeason,
+      standingsCompetitions,
       playedDates,
+      playedCount,
       latestCompetitionDate,
       latestCompetition,
       latestRows,
       latestWinner,
       nextCompetition,
       finalCompetition,
+      firstCompetition,
       daysToFinal,
+      daysToStart,
       seasonProgress,
       totalFines,
       mostFined,
       reigningChampion,
+      seasonChampion,
       activePlayers,
     }
   }, [lbRows, competitions, fines, fineTotals, winners, players])
@@ -380,7 +366,9 @@ export default function HomePage() {
               <div className="flex flex-1 flex-col gap-4">
                 <div>
                   <div className="mb-2 inline-flex rounded-full bg-primary/10 px-3 py-1 text-xs font-semibold text-primary">
-                    Race to Sand {SEASON_YEAR}
+                    {dashboard.race ?? "Odds on Tour"} {dashboard.seasonYear}
+                    {" · "}
+                    {PHASE_LABEL[dashboard.phase]}
                   </div>
                   <h1 className="text-3xl font-bold tracking-tight text-foreground sm:text-4xl">
                     Odds on Tour
@@ -424,19 +412,49 @@ export default function HomePage() {
           </CardContent>
         </Card>
 
-        {/* FIX 2: Medal badges for top 3 in MiniLeaderboard */}
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-lg">
               <Trophy className="h-5 w-5 text-primary" />
-              Topp 5 just nu
+              {dashboard.phase === "pågår"
+                ? "Topp 5 just nu"
+                : `Slutställning ${dashboard.standingsYear}`}
             </CardTitle>
           </CardHeader>
           <CardContent>
-            <MiniLeaderboard loading={loading} standings={dashboard.standings} />
+            <MiniLeaderboard
+              loading={loading}
+              standings={dashboard.standings}
+              year={dashboard.standingsYear}
+            />
           </CardContent>
         </Card>
       </section>
+
+      {/* Säsongsavslut / säsongsstart */}
+      {!loading && dashboard.phase === "avgjord" && (
+        <SeasonBanner
+          eyebrow={`Säsongen ${dashboard.seasonYear} är avgjord`}
+          title={
+            dashboard.seasonChampion
+              ? `${dashboard.seasonChampion.spelarnamn} vann ${dashboard.seasonChampion.final ?? dashboard.race ?? "touren"}`
+              : "Grattis till årets mästare!"
+          }
+          text="Se årets höjdpunkter, rekord och böteskung i säsongssammanfattningen."
+          href={`/sasong?ar=${dashboard.seasonYear}`}
+          cta="Se säsongssammanfattningen"
+        />
+      )}
+
+      {!loading && dashboard.phase === "kommande" && dashboard.firstCompetition && (
+        <SeasonBanner
+          eyebrow={`Säsongen ${dashboard.seasonYear} närmar sig`}
+          title={`${dashboard.daysToStart ?? "?"} dagar kvar till premiären`}
+          text={`Första deltävlingen spelas ${formatDate(dashboard.firstCompetition.datum)} på ${dashboard.firstCompetition.bana ?? "okänd bana"}.`}
+          href="/countdown"
+          cta="Till nedräkningen"
+        />
+      )}
 
       {/* Error info */}
       {errors.length > 0 && (
@@ -457,7 +475,7 @@ export default function HomePage() {
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           loading={loading}
-          title="Ledare"
+          title={dashboard.phase === "pågår" ? "Ledare" : `Etta i serien ${dashboard.standingsYear}`}
           value={dashboard.leader?.spelare ?? "Ingen ledare"}
           sub={
             dashboard.leader
@@ -471,11 +489,13 @@ export default function HomePage() {
         <StatCard
           loading={loading}
           title="Nästa deltävling"
-          value={dashboard.nextCompetition?.bana ?? "Ej satt"}
+          value={dashboard.nextCompetition?.bana ?? (dashboard.phase === "avgjord" ? "Säsongsuppehåll" : "Ej satt")}
           sub={
             dashboard.nextCompetition
               ? `${formatDate(dashboard.nextCompetition.datum)} · ${dashboard.nextCompetition.plats ?? "Okänd plats"}`
-              : "Ingen kommande tävling hittad"
+              : dashboard.phase === "avgjord"
+                ? "Nästa års schema är inte inlagt än"
+                : "Ingen kommande tävling hittad"
           }
           icon={CalendarDays}
           href="/spelschema"
@@ -483,7 +503,7 @@ export default function HomePage() {
 
         <StatCard
           loading={loading}
-          title="Böteskassa"
+          title={`Böteskassa ${dashboard.standingsYear}`}
           value={moneyFormatter.format(dashboard.totalFines)}
           sub={
             dashboard.mostFined
@@ -497,13 +517,15 @@ export default function HomePage() {
         {/* FIX 4: Season progress bar in "Till finalen" card */}
         <StatCardWithProgress
           loading={loading}
-          title="Till finalen"
+          title={dashboard.phase === "kommande" ? "Till premiären" : "Till finalen"}
           value={
-            dashboard.daysToFinal === null
-              ? "Ej satt"
-              : dashboard.daysToFinal < 0
-                ? "Avgjord"
-                : `${dashboard.daysToFinal} dagar`
+            dashboard.phase === "avgjord"
+              ? "Avgjord"
+              : dashboard.phase === "kommande"
+                ? `${dashboard.daysToStart ?? "?"} dagar`
+                : dashboard.daysToFinal === null
+                  ? "Ej satt"
+                  : `${Math.max(0, dashboard.daysToFinal)} dagar`
           }
           sub={
             dashboard.finalCompetition
@@ -518,8 +540,8 @@ export default function HomePage() {
         <StatCard
           loading={loading}
           title="Spelade deltävlingar"
-          value={`${dashboard.competitionsThisSeason.filter((c) => isCompetitionCompleted(c.datum, dashboard.playedDates)).length}/${dashboard.competitionsThisSeason.length}`}
-          sub="Registrerade resultat av årets schema"
+          value={`${dashboard.playedCount}/${dashboard.standingsCompetitions.length}`}
+          sub={`Klara deltävlingar ${dashboard.standingsYear}`}
           icon={Flag}
           href="/spelschema"
         />
@@ -607,6 +629,8 @@ export default function HomePage() {
           <QuickLink href="/hth" icon={Swords} title="Head-to-Head" desc="Se vem som slår vem över tid" />
           <QuickLink href="/banor" icon={MapPin} title="Banor" desc="Statistik per golfbana" />
           <QuickLink href="/bilder" icon={Images} title="Bilder" desc="Lagbilder och minnen" />
+          <QuickLink href="/sasong" icon={Sparkles} title="Säsongssammanfattning" desc="Årets höjdpunkter och rekord" />
+          <QuickLink href="/prognos" icon={BarChart3} title="Prognos" desc="Var slutar säsongen?" />
           <QuickLink href="/countdown" icon={Timer} title="Countdown" desc="Nedräkning till finalen" />
           <QuickLink href="/spelare" icon={Users} title="Spelare" desc="Aktiva och historiska" />
           <QuickLink href="/historia" icon={BookOpen} title="Historia & Info" desc="Vinnare och ansvarsområden" />
@@ -617,6 +641,52 @@ export default function HomePage() {
 }
 
 // ─── Components ───────────────────────────────────────────────────────────────
+
+const PHASE_LABEL: Record<SeasonPhase, string> = {
+  kommande: "Startar snart",
+  pågår: "Pågår",
+  avgjord: "Avgjord",
+  tom: "Inget schema",
+}
+
+function SeasonBanner({
+  eyebrow,
+  title,
+  text,
+  href,
+  cta,
+}: {
+  eyebrow: string
+  title: string
+  text: string
+  href: string
+  cta: string
+}) {
+  return (
+    <section className="relative overflow-hidden rounded-3xl border border-primary/30 bg-primary/10 p-6 sm:p-8">
+      <div className="absolute -right-16 -top-16 h-48 w-48 rounded-full bg-primary/10" />
+      <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-primary">
+            <Crown className="h-4 w-4" />
+            {eyebrow}
+          </div>
+          <div className="mt-2 text-2xl font-extrabold tracking-tight text-foreground sm:text-3xl">
+            {title}
+          </div>
+          <p className="mt-1 text-sm text-muted-foreground">{text}</p>
+        </div>
+        <Link
+          href={href}
+          className="inline-flex w-fit shrink-0 items-center gap-2 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary/90"
+        >
+          {cta}
+          <ArrowRight className="h-4 w-4" />
+        </Link>
+      </div>
+    </section>
+  )
+}
 
 function StatCard({
   title,
@@ -732,9 +802,11 @@ function StatCardWithProgress({
 function MiniLeaderboard({
   loading,
   standings,
+  year,
 }: {
   loading: boolean
   standings: StandingRow[]
+  year: number
 }) {
   if (loading) {
     return (
@@ -749,7 +821,7 @@ function MiniLeaderboard({
   if (standings.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        Ingen leaderboard registrerad för {SEASON_YEAR}.
+        Ingen leaderboard registrerad för {year}.
       </p>
     )
   }
@@ -938,7 +1010,7 @@ function NextCompetition({
         <div className="rounded-lg bg-secondary/40 p-3">
           <div className="text-xs text-muted-foreground">År</div>
           <div className="font-semibold text-foreground">
-            {competition.ar ?? SEASON_YEAR}
+            {competition.ar ?? yearFromDate(competition.datum) ?? "–"}
           </div>
         </div>
       </div>

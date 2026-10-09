@@ -1,9 +1,15 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import type { ComponentType, ReactNode } from "react"
 import { createClient } from "@/lib/supabase/client"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
+import {
+  FinalPodiumLine,
+  FinalsSection,
+  type FinalResultRow,
+} from "@/components/finals-section"
+import { raceName, resolveSeason } from "@/lib/season"
 import {
   Award,
   BookOpen,
@@ -419,9 +425,11 @@ function AllTimeRecords({
 function HallOfFame({
   winners,
   loading,
+  finals,
 }: {
   winners: WinnerRow[]
   loading: boolean
+  finals: FinalResultRow[]
 }) {
   const tourWinCounts = useMemo(() => calcTourWins(winners), [winners])
 
@@ -507,6 +515,8 @@ function HallOfFame({
                 {w.final ?? "Ej angiven"}
               </div>
             </div>
+
+            <FinalPodiumLine rows={finals.filter((f) => Number(f.ar) === Number(w.ar))} />
           </div>
         </div>
       ))}
@@ -547,6 +557,13 @@ export default function HistoriaPage() {
 
   const [lbRows, setLbRows] = useState<LBRow[]>([])
   const [winners, setWinners] = useState<WinnerRow[]>([])
+  const [finals, setFinals] = useState<FinalResultRow[]>([])
+  const [activePlayers, setActivePlayers] = useState<string[]>([])
+  const [competitions, setCompetitions] = useState<
+    Array<{ datum: string; bana: string | null; ar: string | null }>
+  >([])
+  const [reloadKey, setReloadKey] = useState(0)
+  const reload = useCallback(() => setReloadKey((k) => k + 1), [])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -582,6 +599,9 @@ export default function HistoriaPage() {
       const [
         { data: lbData, error: lbError },
         { data: winnersData, error: winnersError },
+        { data: finalsData },
+        { data: playersData },
+        { data: compData },
       ] = await Promise.all([
         supabase
           .from(LB_TABLE)
@@ -602,6 +622,22 @@ export default function HistoriaPage() {
           .select("spelarnamn, ar, final")
           .order("ar", { ascending: false })
           .returns<WinnerRow[]>(),
+
+        supabase
+          .from("final_resultat")
+          .select("ar, spelare, placering, mot_par")
+          .returns<FinalResultRow[]>(),
+
+        supabase
+          .from("spelare")
+          .select("spelarnamn, aktiv")
+          .order("spelarnamn", { ascending: true })
+          .returns<Array<{ spelarnamn: string; aktiv: number | null }>>(),
+
+        supabase
+          .from("competitions")
+          .select("datum, bana, ar:år")
+          .returns<Array<{ datum: string; bana: string | null; ar: string | null }>>(),
       ])
 
       if (cancelled) return
@@ -620,6 +656,11 @@ export default function HistoriaPage() {
 
       setLbRows((lbData ?? []) as LBRow[])
       setWinners((winnersData ?? []) as WinnerRow[])
+      setFinals(finalsData ?? [])
+      setActivePlayers(
+        (playersData ?? []).filter((p) => Number(p.aktiv) === 1).map((p) => p.spelarnamn)
+      )
+      setCompetitions(compData ?? [])
       setLoading(false)
     }
 
@@ -628,7 +669,12 @@ export default function HistoriaPage() {
     return () => {
       cancelled = true
     }
-  }, [supabase])
+  }, [supabase, reloadKey])
+
+  const finalDefaults = useMemo(() => {
+    const season = resolveSeason(competitions)
+    return { year: season.year, name: raceName(season.year, season.final, winners) }
+  }, [competitions, winners])
 
   return (
     <div className="flex flex-col gap-6">
@@ -766,7 +812,33 @@ export default function HistoriaPage() {
               Tidigare vinnare kunde inte visas eftersom data inte kunde laddas.
             </p>
           ) : (
-            <HallOfFame winners={winners} loading={loading} />
+            <HallOfFame winners={winners} loading={loading} finals={finals} />
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Finaler */}
+      <Card>
+        <CardHeader>
+          <SectionTitle
+            icon={Medal}
+            title="Finaler"
+            description="Placeringarna i årets avgörande final."
+          />
+        </CardHeader>
+
+        <CardContent>
+          {loading ? (
+            <div className="h-32 animate-pulse rounded-2xl bg-muted" />
+          ) : (
+            <FinalsSection
+              finals={finals}
+              winners={winners}
+              activePlayers={activePlayers}
+              defaultYear={finalDefaults.year}
+              defaultFinalName={finalDefaults.name}
+              onSaved={reload}
+            />
           )}
         </CardContent>
       </Card>

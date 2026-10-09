@@ -6,6 +6,8 @@ import { usePathname } from "next/navigation"
 import { useEffect, useMemo, useState } from "react"
 import {
   Banknote,
+  BarChart3,
+  Sparkles,
   BookOpen,
   CalendarDays,
   ChevronDown,
@@ -26,16 +28,18 @@ const mainLinks = [
   { href: "/", label: "Hem", icon: Home },
   { href: "/leaderboard", label: "Leaderboard", icon: Trophy },
   { href: "/spelschema", label: "Spelschema", icon: CalendarDays },
-  { href: "/boter", label: "Böteskassa", icon: Banknote },
   { href: "/spelare", label: "Spelare", icon: Users },
-  { href: "/banor", label: "Banstatistik", icon: MapPin },
-  { href: "/hth", label: "Head-to-Head", icon: Swords },
+  { href: "/boter", label: "Böteskassa", icon: Banknote },
+  { href: "/historia", label: "Historia", icon: BookOpen },
 ]
 
 const moreLinks = [
-  { href: "/bilder", label: "Bilder", icon: Images },
+  { href: "/sasong", label: "Säsongssammanfattning", icon: Sparkles },
+  { href: "/banor", label: "Banstatistik", icon: MapPin },
+  { href: "/hth", label: "Head-to-Head", icon: Swords },
+  { href: "/prognos", label: "Prognos", icon: BarChart3 },
   { href: "/countdown", label: "Countdown", icon: Timer },
-  { href: "/historia", label: "Historia & Info", icon: BookOpen },
+  { href: "/bilder", label: "Bilder", icon: Images },
 ]
 
 const mobileLinks = [...mainLinks, ...moreLinks]

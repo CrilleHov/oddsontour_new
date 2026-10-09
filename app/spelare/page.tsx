@@ -23,6 +23,9 @@ import {
   Swords,
   Rabbit,
 } from "lucide-react"
+import { buildStandings } from "@/lib/season-stats"
+import { resolveSeason } from "@/lib/season"
+import { yearFromDate } from "@/lib/dates"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -69,11 +72,22 @@ type PlayerStats = {
   offer: { spelare: string; wins: number; losses: number } | null
 }
 
+type CareerStats = {
+  titlar: number[]
+  seriesegrar: number[]
+  bastaSasong: { ar: number; rank: number; poang: number; antal: number } | null
+  sasonger: number
+  bastaFinal: { ar: number; placering: number } | null
+}
+
 type PlayerWithStats = {
   player: PlayerRow
   stats: PlayerStats
+  career: CareerStats
   rank: number
 }
+
+
 
 const PLAYERS_TABLE = "spelare"
 const LB_TABLE = "leaderboard"
@@ -303,6 +317,9 @@ export default function SpelarePage() {
 
   const [players, setPlayers] = useState<PlayerRow[]>([])
   const [lbRows, setLbRows] = useState<LBRow[]>([])
+  const [winners, setWinners] = useState<Array<{ spelarnamn: string; ar: number }>>([])
+  const [finals, setFinals] = useState<Array<{ ar: number; spelare: string; placering: number }>>([])
+  const [competitions, setCompetitions] = useState<CompetitionRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [selectedRoundsPlayer, setSelectedRoundsPlayer] = useState<string | null>(null)
@@ -318,6 +335,8 @@ export default function SpelarePage() {
         { data: playerData, error: playerErr },
         { data: lbData, error: lbErr },
         { data: competitionData, error: competitionErr },
+        { data: winnerData },
+        { data: finalData },
       ] = await Promise.all([
         supabase
           .from(PLAYERS_TABLE)
@@ -341,6 +360,10 @@ export default function SpelarePage() {
         supabase
           .from(COMPETITIONS_TABLE)
           .select("datum, bana"),
+
+        supabase.from("historiska_vinnare").select("spelarnamn, ar"),
+
+        supabase.from("final_resultat").select("ar, spelare, placering"),
       ])
 
       if (cancelled) return
@@ -356,13 +379,16 @@ export default function SpelarePage() {
         ])
       )
 
-      const lbRowsWithCourse = ((lbData ?? []) as Omit<LBRow, "bana">[]).map((row) => ({
+      const lbRowsWithCourse = ((lbData ?? []) as unknown as Omit<LBRow, "bana">[]).map((row) => ({
         ...row,
         bana: courseByDate.get(String(row.tavling).slice(0, 10)) ?? null,
       }))
 
       setPlayers((playerData ?? []) as PlayerRow[])
       setLbRows(lbRowsWithCourse)
+      setCompetitions((competitionData ?? []) as CompetitionRow[])
+      setWinners((winnerData ?? []) as Array<{ spelarnamn: string; ar: number }>)
+      setFinals((finalData ?? []) as Array<{ ar: number; spelare: string; placering: number }>)
       setLoading(false)
     }
 
@@ -390,11 +416,69 @@ export default function SpelarePage() {
       )
     }
 
+    // Karriär: titlar, seriesegrar och bästa säsong
+    const season = resolveSeason(competitions)
+    const years = Array.from(
+      new Set(lbRows.map((r) => yearFromDate(r.tavling)).filter((y): y is number => y !== null))
+    )
+    const standingsByYear = new Map(
+      years.map((y) => [
+        y,
+        buildStandings(lbRows.filter((r) => yearFromDate(r.tavling) === y)),
+      ])
+    )
+    // En pågående säsong räknas inte som seriesegrar än
+    const finishedYears = years.filter((y) => !(y === season.year && season.phase !== "avgjord"))
+
+    const careerFor = (p: PlayerRow): CareerStats => {
+      const full = (p.namn_full ?? "").trim().toLowerCase()
+      const titlar = winners
+        .filter((w) => {
+          const n = w.spelarnamn.trim().toLowerCase()
+          return n === full || n === p.spelarnamn.toLowerCase()
+        })
+        .map((w) => Number(w.ar))
+        .sort((a, b) => a - b)
+
+      let bastaSasong: CareerStats["bastaSasong"] = null
+      const seriesegrar: number[] = []
+      let sasonger = 0
+      for (const y of years) {
+        const st = standingsByYear.get(y) ?? []
+        const idx = st.findIndex((s) => s.spelare === p.spelarnamn)
+        if (idx < 0) continue
+        sasonger += 1
+        const rank = idx + 1
+        if (rank === 1 && finishedYears.includes(y)) seriesegrar.push(y)
+        const cand = { ar: y, rank, poang: st[idx].poang, antal: st.length }
+        if (
+          !bastaSasong ||
+          cand.rank < bastaSasong.rank ||
+          (cand.rank === bastaSasong.rank && cand.poang > bastaSasong.poang)
+        ) {
+          bastaSasong = cand
+        }
+      }
+
+      const myFinals = finals
+        .filter((f) => f.spelare === p.spelarnamn)
+        .sort((a, b) => a.placering - b.placering || b.ar - a.ar)
+
+      return {
+        titlar,
+        seriesegrar: seriesegrar.sort((a, b) => a - b),
+        bastaSasong,
+        sasonger,
+        bastaFinal: myFinals[0] ? { ar: myFinals[0].ar, placering: myFinals[0].placering } : null,
+      }
+    }
+
     const activePlayers = players
       .filter((p) => isActive(p.aktiv))
       .map((p) => ({
         player: p,
         stats: statsByPlayer.get(p.spelarnamn) ?? calcStats([], new Map()),
+        career: careerFor(p),
         rank: 0,
       }))
       .sort((a, b) => {
@@ -409,6 +493,7 @@ export default function SpelarePage() {
       .map((p) => ({
         player: p,
         stats: statsByPlayer.get(p.spelarnamn) ?? calcStats([], new Map()),
+        career: careerFor(p),
         rank: 0,
       }))
       .sort((a, b) => displayName(a.player).localeCompare(displayName(b.player), "sv"))
@@ -424,6 +509,14 @@ export default function SpelarePage() {
     const mostPlayed = allPlayerStats
       .filter((p) => p.stats.antalTavlingar > 0)
       .sort((a, b) => b.stats.antalTavlingar - a.stats.antalTavlingar)[0] ?? null
+    const mostTitles =
+      allPlayerStats
+        .filter((p) => p.career.titlar.length > 0)
+        .sort(
+          (a, b) =>
+            b.career.titlar.length - a.career.titlar.length ||
+            Math.max(...b.career.titlar) - Math.max(...a.career.titlar)
+        )[0] ?? null
     const totalCompetitions = new Set(
       lbRows.filter((r) => Number(r.placering) > 0).map((r) => r.tavling)
     ).size
@@ -436,9 +529,10 @@ export default function SpelarePage() {
       mostWins,
       bestAvgPar,
       mostPlayed,
+      mostTitles,
       totalCompetitions,
     }
-  }, [players, lbRows])
+  }, [players, lbRows, winners, finals, competitions])
 
   return (
     <div className="flex flex-col gap-6">
@@ -566,6 +660,15 @@ export default function SpelarePage() {
                     icon={Flame}
                   />
                   <InfoBox
+                    label="Flest titlar"
+                    value={
+                      dashboard.mostTitles
+                        ? `${dashboard.mostTitles.player.spelarnamn} · ${dashboard.mostTitles.career.titlar.length}`
+                        : "–"
+                    }
+                    icon={Crown}
+                  />
+                  <InfoBox
                     label="Pensionerade"
                     value={`${dashboard.retiredPlayers.length} st`}
                     icon={UserRound}
@@ -652,6 +755,14 @@ function PlayerCard({ row }: { row: PlayerWithStats }) {
               </h3>
               {/* Streak badge */}
               <StreakBadge streak={stats.streak} />
+              {row.career.titlar.length > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-yellow-500/15 px-2 py-0.5 text-xs font-bold text-yellow-700 dark:text-yellow-400"
+                  title={`Tourmästare ${row.career.titlar.join(", ")}`}
+                >
+                  🏆 ×{row.career.titlar.length}
+                </span>
+              )}
             </div>
             <div className="mt-2 text-sm text-muted-foreground">
               {name !== player.spelarnamn ? name : "Namn saknas"}
@@ -680,6 +791,9 @@ function PlayerCard({ row }: { row: PlayerWithStats }) {
           <DetailBox label="Bästa runda" value={formatSigned(stats.bastaMotPar, 0)} positive />
           <DetailBox label="Sämsta runda" value={formatSigned(stats.samstaMotPar, 0)} negative />
         </div>
+
+        {/* Karriär */}
+        <CareerRow career={row.career} snittPoang={stats.snittPoang} />
 
         {/* Latest + form */}
         <div className="flex flex-col gap-3 rounded-2xl bg-secondary/30 p-4 sm:flex-row sm:items-center sm:justify-between">
@@ -743,6 +857,51 @@ function PlayerCard({ row }: { row: PlayerWithStats }) {
             )}
           </div>
         )}
+      </div>
+    </div>
+  )
+}
+
+function CareerRow({
+  career,
+  snittPoang,
+}: {
+  career: CareerStats
+  snittPoang: number | null
+}) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-3">
+      <div className="rounded-xl bg-secondary/40 p-3">
+        <div className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Titlar</div>
+        <div className="mt-1 text-sm font-semibold text-foreground">
+          {career.titlar.length > 0 ? career.titlar.join(", ") : "–"}
+        </div>
+        {career.seriesegrar.length > 0 && (
+          <div className="mt-0.5 text-xs text-muted-foreground">
+            Vann grundserien {career.seriesegrar.join(", ")}
+          </div>
+        )}
+      </div>
+      <div className="rounded-xl bg-secondary/40 p-3">
+        <div className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Bästa säsong</div>
+        <div className="mt-1 text-sm font-semibold text-foreground">
+          {career.bastaSasong
+            ? `${career.bastaSasong.ar} · #${career.bastaSasong.rank} av ${career.bastaSasong.antal}`
+            : "–"}
+        </div>
+        {career.bastaSasong && (
+          <div className="mt-0.5 text-xs text-muted-foreground">{career.bastaSasong.poang} poäng</div>
+        )}
+      </div>
+      <div className="rounded-xl bg-secondary/40 p-3">
+        <div className="text-xs font-bold uppercase tracking-wide text-muted-foreground">Karriär</div>
+        <div className="mt-1 text-sm font-semibold text-foreground">
+          {career.sasonger} säsonger
+        </div>
+        <div className="mt-0.5 text-xs text-muted-foreground">
+          {snittPoang !== null ? `${snittPoang.toFixed(1)} p/tävling` : "–"}
+          {career.bastaFinal ? ` · bästa final #${career.bastaFinal.placering} (${career.bastaFinal.ar})` : ""}
+        </div>
       </div>
     </div>
   )
@@ -1042,6 +1201,12 @@ function RetiredPlayerCard({ row }: { row: PlayerWithStats }) {
     <div className="rounded-2xl border border-border bg-secondary/25 p-4">
       <div className="font-bold text-foreground">{row.player.spelarnamn}</div>
       <div className="mt-1 text-sm text-muted-foreground">{displayName(row.player)}</div>
+      {(row.career.titlar.length > 0 || row.career.sasonger > 0) && (
+        <div className="mt-1 text-xs text-muted-foreground">
+          {row.career.sasonger} säsonger
+          {row.career.titlar.length > 0 ? ` · 🏆 ${row.career.titlar.join(", ")}` : ""}
+        </div>
+      )}
       <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
         <div className="rounded-xl bg-background p-3">
           <div className="text-xs text-muted-foreground">Poäng</div>

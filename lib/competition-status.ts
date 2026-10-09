@@ -1,3 +1,5 @@
+import { startOfDay, toDate } from "@/lib/dates"
+
 /**
  * Gemensam regel för när en deltävling räknas som "klar" (spelad).
  *
@@ -9,21 +11,11 @@
  * registreras i det vanliga poängsystemet, ändå klarmarkeras automatiskt.
  */
 
-function startOfDay(d: Date) {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
-}
-
-function parseDate(value: string | null | undefined) {
-  if (!value) return null
-  const d = new Date(`${value.slice(0, 10)}T00:00:00`)
-  return Number.isNaN(d.getTime()) ? null : d
-}
-
 export function hasCompetitionDatePassed(
   datum: string | null | undefined,
   today: Date = new Date()
 ) {
-  const d = parseDate(datum)
+  const d = toDate(datum)
   if (!d) return false
   return d < startOfDay(today)
 }

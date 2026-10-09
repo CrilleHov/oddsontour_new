@@ -26,6 +26,7 @@ import {
   Users,
 } from "lucide-react"
 import { isCompetitionCompleted } from "@/lib/competition-status"
+import { isMajor, toDate } from "@/lib/dates"
 
 type CompetitionRow = {
   datum: string
@@ -52,10 +53,6 @@ function yearFromDate(dateStr: string) {
   return Number(dateStr.slice(0, 4))
 }
 
-function toDate(value: string | null | undefined) {
-  if (!value) return null
-  return new Date(`${value.slice(0, 10)}T00:00:00`)
-}
 
 function formatDate(value: string | null | undefined) {
   const d = toDate(value)
@@ -80,10 +77,6 @@ function formatLongDate(value: string | null | undefined) {
   }).format(d)
 }
 
-function isMajor(value: string | null | undefined) {
-  if (!value) return false
-  return ["ja", "true", "1", "major"].includes(value.toLowerCase())
-}
 
 function getHost(row: CompetitionRow) {
   return row.host ?? row.hosts ?? null
@@ -189,7 +182,7 @@ export default function SpelschemaPage() {
           .lte("datum", to)
           .order("datum", { ascending: true })
 
-        compData = retry.data
+        compData = retry.data as unknown as typeof compData
         compError = retry.error
       }
 
@@ -220,13 +213,13 @@ export default function SpelschemaPage() {
 
       if (leaderboardError) {
         setError(leaderboardError.message)
-        setCompetitions((compData ?? []) as CompetitionRow[])
+        setCompetitions((compData ?? []) as unknown as CompetitionRow[])
         setLbRows([])
         setLoadingRows(false)
         return
       }
 
-      setCompetitions((compData ?? []) as CompetitionRow[])
+      setCompetitions((compData ?? []) as unknown as CompetitionRow[])
       setLbRows((leaderboardData ?? []) as LBRow[])
       setLoadingRows(false)
     }

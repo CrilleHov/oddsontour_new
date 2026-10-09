@@ -70,7 +70,7 @@ function chartColor(index: number) {
 
 // ─── Prognosis Card ───────────────────────────────────────────────────────────
 
-function PrognosisCard({ data }: { data: PlayerPrognosis; rank: number }) {
+function PrognosisCard({ data, rank }: { data: PlayerPrognosis; rank: number }) {
   const medals = ["🥇", "🥈", "🥉"]
   const medal = rank <= 3 ? medals[rank - 1] : null
 
@@ -193,7 +193,7 @@ export default function PrognosisPage() {
         return
       }
 
-      const comps = (compData ?? []) as CompetitionRow[]
+      const comps = (compData ?? []) as unknown as CompetitionRow[]
       const rows = (lbData ?? []) as LBRow[]
 
       // Extract years

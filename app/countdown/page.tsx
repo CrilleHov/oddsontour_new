@@ -22,9 +22,21 @@ import {
   Users,
 } from "lucide-react"
 import { isCompetitionCompleted } from "@/lib/competition-status"
-
-const SEASON_YEAR = 2026
-const FALLBACK_FINAL_DATE = "2026-09-12"
+import {
+  compareDateStrings,
+  formatLongDate,
+  formatShortDate,
+  isMajor,
+  startOfDay,
+  toDate,
+  yearFromDate,
+} from "@/lib/dates"
+import {
+  raceName,
+  reigningChampion as findReigningChampion,
+  resolveSeason,
+  type SeasonPhase,
+} from "@/lib/season"
 
 type CompetitionRow = {
   datum: string
@@ -55,43 +67,6 @@ type StandingRow = {
   poang: number
   tavlingar: number
   vinster: number
-}
-
-const shortDateFormatter = new Intl.DateTimeFormat("sv-SE", {
-  day: "numeric",
-  month: "short",
-})
-
-const longDateFormatter = new Intl.DateTimeFormat("sv-SE", {
-  weekday: "long",
-  day: "numeric",
-  month: "long",
-  year: "numeric",
-})
-
-function toDate(value: string | null | undefined): Date | null {
-  if (!value) return null
-  return new Date(`${value}T00:00:00`)
-}
-
-function formatShortDate(value: string | null | undefined) {
-  const date = toDate(value)
-  return date ? shortDateFormatter.format(date) : "Okänt datum"
-}
-
-function formatLongDate(value: string | null | undefined) {
-  const date = toDate(value)
-  return date ? longDateFormatter.format(date) : "Okänt datum"
-}
-
-function isDateInSeason(value: string | null | undefined, year: number) {
-  const date = toDate(value)
-  return date ? date.getFullYear() === year : false
-}
-
-function isMajor(value: string | null | undefined) {
-  if (!value) return false
-  return ["ja", "true", "1", "major"].includes(value.toLowerCase())
 }
 
 function clamp(value: number, min: number, max: number) {
@@ -220,52 +195,33 @@ export default function CountdownPage() {
 
   const dashboard = useMemo(() => {
     const today = now ?? new Date()
-
-    const competitionsThisSeason = competitions
-      .filter((c) => {
-        if (c.ar) return Number(c.ar) === SEASON_YEAR
-        return isDateInSeason(c.datum, SEASON_YEAR)
-      })
-      .sort((a, b) => {
-        const da = toDate(a.datum)?.getTime() ?? 0
-        const db = toDate(b.datum)?.getTime() ?? 0
-        return da - db
-      })
+    const season = resolveSeason(competitions, today)
+    const seasonYear = season.year
+    const competitionsThisSeason = season.competitions
 
     const rowsThisSeason = lbRows.filter(
-      (r) => isDateInSeason(r.tavling, SEASON_YEAR) && Number(r.placering ?? 0) > 0
+      (r) => yearFromDate(r.tavling) === seasonYear && Number(r.placering ?? 0) > 0
     )
 
     const playedDates = Array.from(new Set(rowsThisSeason.map((r) => r.tavling))).sort(
-      (a, b) => {
-        const da = toDate(a)?.getTime() ?? 0
-        const db = toDate(b)?.getTime() ?? 0
-        return da - db
-      }
+      compareDateStrings
     )
 
-    const finalCompetition = competitionsThisSeason.at(-1) ?? null
-    const finalDateString = finalCompetition?.datum ?? FALLBACK_FINAL_DATE
+    const finalCompetition = season.final
+    const finalDateString = finalCompetition?.datum ?? null
     const finalDate = toDate(finalDateString)
+    const firstCompetition = season.first
 
     const seasonStart =
-      toDate(competitionsThisSeason[0]?.datum) ??
-      new Date(`${SEASON_YEAR}-01-01T00:00:00`)
+      toDate(firstCompetition?.datum) ?? new Date(`${seasonYear}-01-01T00:00:00`)
 
-    const todayAtMidnight = new Date(
-      today.getFullYear(),
-      today.getMonth(),
-      today.getDate()
-    )
+    const todayAtMidnight = startOfDay(today)
 
     const nextCompetition =
       competitionsThisSeason.find((c) => {
         const date = toDate(c.datum)
         if (!date) return false
-
-        const alreadyPlayed = playedDates.includes(c.datum)
-
-        return date >= todayAtMidnight && !alreadyPlayed
+        return date >= todayAtMidnight && !playedDates.includes(c.datum)
       }) ?? null
 
     const byPlayer = new Map<string, StandingRow>()
@@ -280,10 +236,7 @@ export default function CountdownPage() {
 
       current.poang += Number(r.poang ?? 0)
       current.tavlingar += 1
-
-      if (Number(r.placering) === 1) {
-        current.vinster += 1
-      }
+      if (Number(r.placering) === 1) current.vinster += 1
 
       byPlayer.set(r.spelare, current)
     }
@@ -295,21 +248,35 @@ export default function CountdownPage() {
     })
 
     const leader = standings[0] ?? null
+    const reigningChampion = findReigningChampion(winners, seasonYear)
+    const seasonChampion = winners.find((w) => Number(w.ar) === seasonYear) ?? null
 
-    const reigningChampion =
-      winners.find((w) => Number(w.ar) < SEASON_YEAR) ?? winners[0] ?? null
+    const progress =
+      season.phase === "avgjord"
+        ? 100
+        : season.phase === "kommande"
+          ? 0
+          : getSeasonProgress(seasonStart, finalDate, now)
 
-    const progress = getSeasonProgress(seasonStart, finalDate, now)
+    // Vad räknar vi ner till? Premiären före säsongsstart, annars finalen.
+    const countdownTarget =
+      season.phase === "kommande" ? toDate(firstCompetition?.datum) : finalDate
 
     return {
+      seasonYear,
+      phase: season.phase as SeasonPhase,
+      race: raceName(seasonYear, finalCompetition, winners),
       competitionsThisSeason,
       playedDates,
       finalCompetition,
       finalDateString,
       finalDate,
+      firstCompetition,
+      countdownTarget,
       nextCompetition,
       leader,
       reigningChampion,
+      seasonChampion,
       progress,
       playedCount: competitionsThisSeason.filter((c) =>
         isCompetitionCompleted(c.datum, playedDates, today)
@@ -318,7 +285,7 @@ export default function CountdownPage() {
     }
   }, [competitions, lbRows, winners, now])
 
-  const countdown = getCountdownParts(now, dashboard.finalDate)
+  const countdown = getCountdownParts(now, dashboard.countdownTarget)
   const pageLoading = loading || !now
 
   return (
@@ -332,16 +299,23 @@ export default function CountdownPage() {
           <div>
             <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold uppercase tracking-wide text-primary">
               <Sparkles className="h-3.5 w-3.5" />
-              Final Countdown
+              {dashboard.race ?? "Final Countdown"} {dashboard.seasonYear}
             </div>
 
             <h1 className="text-3xl font-extrabold tracking-tight text-foreground sm:text-5xl">
-              Nedräkning till finalen
+              {dashboard.phase === "avgjord"
+                ? `Säsongen ${dashboard.seasonYear} är avgjord`
+                : dashboard.phase === "kommande"
+                  ? "Nedräkning till premiären"
+                  : "Nedräkning till finalen"}
             </h1>
 
             <p className="mt-3 max-w-2xl text-sm leading-relaxed text-muted-foreground sm:text-base">
-              Vägen mot finalen är igång. Här visas hur långt det är kvar,
-              vilken bana som väntar och hur säsongen ligger till.
+              {dashboard.phase === "avgjord"
+                ? "Finalen är spelad. Nedräkningen startar igen när nästa säsongs spelschema är inlagt."
+                : dashboard.phase === "kommande"
+                  ? "Ny säsong väntar. Här ser du hur länge det är kvar till första utslaget."
+                  : "Vägen mot finalen är igång. Här visas hur långt det är kvar, vilken bana som väntar och hur säsongen ligger till."}
             </p>
 
             <div className="mt-6 flex flex-wrap gap-3">
@@ -354,15 +328,21 @@ export default function CountdownPage() {
               </Link>
 
               <Link
-                href="/leaderboard"
+                href={dashboard.phase === "avgjord" ? `/sasong?ar=${dashboard.seasonYear}` : "/leaderboard"}
                 className="inline-flex items-center gap-2 rounded-full bg-secondary px-4 py-2 text-sm font-semibold text-secondary-foreground hover:bg-secondary/80"
               >
-                Se leaderboard
+                {dashboard.phase === "avgjord" ? "Säsongssammanfattning" : "Se leaderboard"}
               </Link>
             </div>
           </div>
 
-          <CountdownBox loading={pageLoading} countdown={countdown} />
+          <CountdownBox
+            loading={pageLoading}
+            countdown={countdown}
+            phase={dashboard.phase}
+            champion={dashboard.seasonChampion?.spelarnamn ?? null}
+            seasonYear={dashboard.seasonYear}
+          />
         </div>
       </section>
 
@@ -402,7 +382,7 @@ export default function CountdownPage() {
 
         <StatCard
           loading={pageLoading}
-          title="Nuvarande ledare"
+          title={dashboard.phase === "pågår" ? "Nuvarande ledare" : "Etta i serien"}
           value={dashboard.leader?.spelare ?? "Ingen ledare"}
           sub={
             dashboard.leader
@@ -458,6 +438,7 @@ export default function CountdownPage() {
               loading={pageLoading}
               competition={dashboard.nextCompetition}
               finalDateString={dashboard.finalDateString}
+              seasonYear={dashboard.seasonYear}
             />
           </CardContent>
         </Card>
@@ -478,6 +459,7 @@ export default function CountdownPage() {
             competitions={dashboard.competitionsThisSeason}
             playedDates={dashboard.playedDates}
             finalDateString={dashboard.finalDateString}
+            seasonYear={dashboard.seasonYear}
           />
         </CardContent>
       </Card>
@@ -488,10 +470,37 @@ export default function CountdownPage() {
 function CountdownBox({
   loading,
   countdown,
+  phase,
+  champion,
+  seasonYear,
 }: {
   loading: boolean
   countdown: ReturnType<typeof getCountdownParts>
+  phase: SeasonPhase
+  champion: string | null
+  seasonYear: number
 }) {
+  if (!loading && phase === "avgjord") {
+    return (
+      <div className="rounded-3xl border border-primary/30 bg-primary/10 p-6 shadow-sm">
+        <div className="flex items-center gap-2 text-sm font-semibold text-primary">
+          <Trophy className="h-4 w-4" />
+          Mästare {seasonYear}
+        </div>
+
+        <div className="mt-3 text-4xl font-black tracking-tight text-foreground">
+          {champion ?? "Avgjord"}
+        </div>
+
+        <p className="mt-2 text-sm text-muted-foreground">
+          {champion
+            ? "Grattis! Nedräkningen till nästa säsong startar när spelschemat är klart."
+            : "Finalen är spelad. Vinnaren läggs in under Historia."}
+        </p>
+      </div>
+    )
+  }
+
   if (loading || !countdown) {
     return (
       <div className="rounded-3xl border border-border bg-background/70 p-6 shadow-sm">
@@ -528,7 +537,7 @@ function CountdownBox({
     <div className="rounded-3xl border border-border bg-background/70 p-6 shadow-sm">
       <div className="mb-4 flex items-center gap-2 text-sm font-semibold text-muted-foreground">
         <Timer className="h-4 w-4 text-primary" />
-        Tid kvar
+        {phase === "kommande" ? "Tid kvar till premiären" : "Tid kvar till finalen"}
       </div>
 
       <div className="grid grid-cols-3 gap-3">
@@ -674,10 +683,12 @@ function NextCompetition({
   loading,
   competition,
   finalDateString,
+  seasonYear,
 }: {
   loading: boolean
   competition: CompetitionRow | null
-  finalDateString: string
+  finalDateString: string | null
+  seasonYear: number
 }) {
   if (loading) {
     return (
@@ -695,7 +706,7 @@ function NextCompetition({
           Ingen kommande deltävling hittades
         </div>
         <p className="mt-1 text-sm text-muted-foreground">
-          Kontrollera att spelschemat har datum för {SEASON_YEAR}.
+          Kontrollera att spelschemat har datum för {seasonYear}.
         </p>
       </div>
     )
@@ -765,11 +776,13 @@ function CompetitionTimeline({
   competitions,
   playedDates,
   finalDateString,
+  seasonYear,
 }: {
   loading: boolean
   competitions: CompetitionRow[]
   playedDates: string[]
-  finalDateString: string
+  finalDateString: string | null
+  seasonYear: number
 }) {
   if (loading) {
     return (
@@ -784,7 +797,7 @@ function CompetitionTimeline({
   if (competitions.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        Inga tävlingar hittades i spelschemat för {SEASON_YEAR}.
+        Inga tävlingar hittades i spelschemat för {seasonYear}.
       </p>
     )
   }

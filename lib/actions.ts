@@ -164,3 +164,78 @@ export async function addLeaderboardUpdate(params: {
     antalSpelare: antal,
   }
 }
+
+/**
+ * Sparar finalens placeringar för ett år (ersätter tidigare inmatning för året)
+ * och sätter årets vinnare i historiska_vinnare utifrån placering 1.
+ */
+export async function saveFinalResults(params: {
+  ar: number
+  finalNamn: string | null
+  resultat: Array<{ spelare: string; placering: number; motPar: number | null }>
+  password: string
+}) {
+  assertAdminPassword(params.password)
+
+  const ar = Math.round(Number(params.ar))
+  if (!Number.isFinite(ar) || ar < 2019 || ar > 2100) {
+    throw new Error("Ogiltigt år")
+  }
+
+  const rows = params.resultat
+    .filter((r) => r.spelare && Number(r.placering) > 0)
+    .map((r) => ({
+      ar,
+      spelare: r.spelare.trim(),
+      placering: Math.round(Number(r.placering)),
+      mot_par:
+        r.motPar === null || r.motPar === undefined || !Number.isFinite(Number(r.motPar))
+          ? null
+          : Math.round(Number(r.motPar)),
+    }))
+
+  if (rows.length === 0) throw new Error("Fyll i minst en placering")
+
+  const winners = rows.filter((r) => r.placering === 1)
+  if (winners.length !== 1) throw new Error("Exakt en spelare måste ha placering 1")
+
+  const supabase = createAdminClient()
+
+  const { error: delError } = await supabase.from("final_resultat").delete().eq("ar", ar)
+  if (delError) throw new Error(delError.message)
+
+  const { error: insError } = await supabase.from("final_resultat").insert(rows)
+  if (insError) throw new Error(insError.message)
+
+  // Vinnaren lagras med fullt namn i historiska_vinnare
+  const { data: player } = await supabase
+    .from("spelare")
+    .select("namn_full")
+    .eq("spelarnamn", winners[0].spelare)
+    .maybeSingle()
+
+  const winnerName = (player?.namn_full as string | null) ?? winners[0].spelare
+  const finalNamn = params.finalNamn?.trim() || null
+
+  const { data: existing, error: exError } = await supabase
+    .from("historiska_vinnare")
+    .select("id, final")
+    .eq("ar", ar)
+
+  if (exError) throw new Error(exError.message)
+
+  if (existing && existing.length > 0) {
+    const { error } = await supabase
+      .from("historiska_vinnare")
+      .update({ spelarnamn: winnerName, final: finalNamn ?? existing[0].final })
+      .eq("id", existing[0].id)
+    if (error) throw new Error(error.message)
+  } else {
+    const { error } = await supabase
+      .from("historiska_vinnare")
+      .insert({ spelarnamn: winnerName, ar, final: finalNamn })
+    if (error) throw new Error(error.message)
+  }
+
+  return { saved: rows.length, vinnare: winnerName }
+}

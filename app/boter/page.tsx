@@ -269,14 +269,14 @@ export default function BoterPage() {
       return next
     })
 
-    const comps = ((compData ?? []) as CompetitionRow[]).map((c) => ({
+    const comps = ((compData ?? []) as unknown as CompetitionRow[]).map((c) => ({
       ...c,
       ar: Number(c.ar ?? c.datum?.slice(0, 4)),
     }))
 
     setCompetitions(comps)
 
-    const mappedAllFees = ((allFeesData ?? []) as FeeRow[]).map((r) => ({
+    const mappedAllFees = ((allFeesData ?? []) as unknown as FeeRow[]).map((r) => ({
       spelare: r.spelare,
       belopp: Number(r.belopp ?? 0),
       ar: Number(r.ar),
@@ -329,7 +329,7 @@ export default function BoterPage() {
         if (error) throw error
 
         setFees(
-          ((data ?? []) as FeeRow[]).map((r) => ({
+          ((data ?? []) as unknown as FeeRow[]).map((r) => ({
             spelare: r.spelare,
             belopp: Number(r.belopp ?? 0),
             ar: Number(r.ar),

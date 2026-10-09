@@ -46,6 +46,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts"
+import { isMajor } from "@/lib/dates"
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -166,11 +167,6 @@ function formatSigned(value: number | null | undefined, decimals = 0): string {
   return `${n}`
 }
 
-function isMajor(value: string | null | undefined) {
-  if (!value) return false
-
-  return ["ja", "true", "1", "major"].includes(value.toLowerCase())
-}
 
 function hashString(str: string) {
   let h = 0
@@ -279,14 +275,16 @@ function competitionLabel(date: string, competitions: Competition[]) {
 // ─── Chart helpers ────────────────────────────────────────────────────────
 
 function LineEndLabel(props: {
-  x?: number
-  y?: number
+  x?: number | string
+  y?: number | string
   value?: unknown
   fill?: string
   index?: number
   dataLength: number
 }) {
-  const { x, y, value, fill, index, dataLength } = props
+  const { value, fill, index, dataLength } = props
+  const x = props.x === undefined ? undefined : Number(props.x)
+  const y = props.y === undefined ? undefined : Number(props.y)
 
   if (
     index !== dataLength - 1 ||
@@ -422,7 +420,7 @@ export default function LeaderboardPage() {
       .map((r: { datum: string }) => yearFromDate(r.datum))
       .filter((y) => Number.isFinite(y))
 
-    const leaderboardYears = (lbDates ?? [])
+    const leaderboardYears = ((lbDates ?? []) as unknown as Array<{ tävling: string }>)
       .map((r: { tävling: string }) => yearFromDate(r.tävling))
       .filter((y) => Number.isFinite(y))
 
