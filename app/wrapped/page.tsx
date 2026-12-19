@@ -23,6 +23,8 @@ import {
   type WrappedStats,
 } from "@/lib/tour-analytics"
 import { initials, useTourData } from "@/lib/use-tour-data"
+import { wrappedMusic } from "@/lib/wrapped-music"
+import { buildMoments, lines, selectMoments, type Moment } from "@/lib/wrapped-roast"
 import { cn } from "@/lib/utils"
 
 const BG = {
@@ -76,7 +78,7 @@ function WrappedInner() {
 
   const slides = useMemo(() => {
     if (!wrapped || !open) return null
-    if (open === "__tour") return tourSlides(wrapped.tour)
+    if (open === "__tour") return tourSlides(wrapped.tour, wrapped.players)
     const p = wrapped.players.find((x) => x.spelare === open)
     return p ? playerSlides(p, fullNames.get(p.spelare) ?? null) : null
   }, [wrapped, open, fullNames])
@@ -128,7 +130,10 @@ function WrappedInner() {
             <button
               type="button"
               disabled={!wrapped}
-              onClick={() => setOpen("__tour")}
+              onClick={() => {
+                wrappedMusic().start()
+                setOpen("__tour")
+              }}
               className="inline-flex items-center gap-2 rounded-full bg-white px-5 py-3 font-bold text-[#0f3d29] shadow-lg transition-transform hover:scale-105 disabled:opacity-50"
             >
               <Users className="h-5 w-5" />
@@ -147,7 +152,10 @@ function WrappedInner() {
               <button
                 key={p.spelare}
                 type="button"
-                onClick={() => setOpen(p.spelare)}
+                onClick={() => {
+                  wrappedMusic().start()
+                  setOpen(p.spelare)
+                }}
                 className="group animate-in fade-in zoom-in-95 fill-mode-both relative flex aspect-[4/5] flex-col justify-between overflow-hidden rounded-3xl p-4 text-left text-white shadow-md transition-transform hover:-translate-y-1"
                 style={{ background: TILE_BGS[i % TILE_BGS.length], animationDelay: `${i * 50}ms` }}
               >
@@ -193,15 +201,35 @@ function placeColor(p: number) {
   return "bg-white/20 text-white"
 }
 
+function MomentSlide({ m, delay = 0 }: { m: Moment; delay?: number }) {
+  return (
+    <SlideBlock kicker={`${m.tone === "roast" ? "🔥 Roast" : "⭐ Hyllning"} · ${m.kicker}`} footer={m.body} delay={delay}>
+      <div className="mb-3 text-7xl">{m.emoji}</div>
+      <div className="text-6xl font-black leading-[0.95] tracking-tight break-words sm:text-7xl">{m.headline}</div>
+    </SlideBlock>
+  )
+}
+
+const ROAST_BGS = [BG.red, BG.black, BG.orange]
+const HYPE_BGS = [BG.lime, BG.teal]
+
 function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
   const s: StorySlide[] = []
   const y = p.year
+  const t = lines(p)
+  const { roasts, hype, topRoast } = selectMoments(buildMoments(p), p.titel.namn)
+  const momentSlide = (m: Moment, i: number): StorySlide => ({
+    key: `m-${m.key}`,
+    bg: m.tone === "roast" ? ROAST_BGS[i % ROAST_BGS.length] : HYPE_BGS[i % HYPE_BGS.length],
+    content: <MomentSlide m={m} />,
+  })
+  const hasMorker = roasts.some((r) => r.key === "morker")
 
   s.push({
     key: "intro",
     bg: BG.green,
     content: (
-      <SlideBlock kicker={`Odds on Tour · ${y}`} footer="Det här var din säsong. Luta dig tillbaka.">
+      <SlideBlock kicker={`Odds on Tour · ${y}`} footer={t.intro}>
         <div className="mb-6 flex h-28 w-28 items-center justify-center rounded-full bg-white/15 text-5xl font-black ring-4 ring-white/30">
           {initials(p.spelare, fullName)}
         </div>
@@ -215,14 +243,7 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
     key: "tavlingar",
     bg: BG.blue,
     content: (
-      <SlideBlock
-        kicker="Du ställde upp i"
-        footer={
-          p.tavlingar === p.tavlingarTotalt
-            ? "Varenda tävling. Inte en enda ursäkt."
-            : `av ${p.tavlingarTotalt} tävlingar. Livet kom emellan ${p.tavlingarTotalt - p.tavlingar} gång${p.tavlingarTotalt - p.tavlingar === 1 ? "" : "er"}.`
-        }
-      >
+      <SlideBlock kicker="Du ställde upp i" footer={t.tavlingar}>
         <Big>
           <CountUp value={p.tavlingar} />
         </Big>
@@ -233,7 +254,8 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
               key={r.datum}
               className={cn(
                 "animate-in zoom-in fill-mode-both flex h-11 w-11 items-center justify-center rounded-full text-lg font-black",
-                placeColor(r.placering)
+                placeColor(r.placering),
+                r.placering === r.antal && "ring-2 ring-red-400"
               )}
               style={{ animationDelay: `${600 + i * 120}ms` }}
               title={`${r.bana ?? ""} ${formatShortDate(r.datum)}`}
@@ -246,7 +268,6 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
     ),
   })
 
-  const diff = p.forraAret ? p.forraAret.seriePlacering - p.seriePlacering : null
   s.push({
     key: "serie",
     bg: BG.purple,
@@ -255,14 +276,7 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
         kicker="I grundserien slutade du"
         footer={
           <>
-            <CountUp value={p.poang} decimals={p.poang % 1 ? 1 : 0} /> poäng.{" "}
-            {diff === null
-              ? "Första säsongen på touren – välkommen!"
-              : diff > 0
-                ? `Upp ${diff} placering${diff === 1 ? "" : "ar"} från ${p.year - 1}. 📈`
-                : diff < 0
-                  ? `Ner ${-diff} placering${diff === -1 ? "" : "ar"} från ${p.year - 1}. Det händer de bästa.`
-                  : `Exakt samma som ${p.year - 1}. Stabilt.`}
+            <CountUp value={p.poang} decimals={p.poang % 1 ? 1 : 0} /> poäng. {t.serie}
           </>
         }
       >
@@ -292,9 +306,12 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
         <SlideBlock
           kicker="Segrar i år"
           footer={
-            p.pallplatser > 0
-              ? `Men ${p.pallplatser} pallplats${p.pallplatser === 1 ? "" : "er"}! Bästa placering: ${p.bastaPlac}.`
-              : `Bästa placering: ${p.bastaPlac}. Pallen väntar på dig ${p.year + 1}.`
+            <>
+              {p.pallplatser > 0
+                ? `Men ${p.pallplatser} pallplats${p.pallplatser === 1 ? "" : "er"}. Bästa placering: ${p.bastaPlac}.`
+                : `Bästa placering: ${p.bastaPlac}. Pallen såg dig aldrig.`}{" "}
+              <span className="text-white/75">{t.nollSegrar}</span>
+            </>
           }
         >
           <Big>0</Big>
@@ -313,7 +330,7 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
           footer={
             <>
               {p.bastaRunda.bana ?? "Okänd bana"}, {formatShortDate(p.bastaRunda.datum)} – plats {p.bastaRunda.placering}.
-              {p.samstaRunda && p.samstaRunda.datum !== p.bastaRunda.datum && (
+              {!hasMorker && p.samstaRunda && p.samstaRunda.datum !== p.bastaRunda.datum && (
                 <span className="mt-3 block text-base text-white/70">
                   …och vi pratar inte om {formatMotPar(p.samstaRunda.motPar)} på {p.samstaRunda.bana ?? "den där banan"}.
                 </span>
@@ -328,14 +345,23 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
     })
   }
 
+  if (roasts[0]) s.push(momentSlide(roasts[0], 0))
+
   if (p.nemesis || p.favoritoffer) {
     s.push({
       key: "nemesis",
-      bg: BG.red,
+      bg: BG.purple,
       content: (
         <div className="flex flex-col gap-10">
           {p.nemesis && (
-            <SlideBlock kicker="Din nemesis" footer={`Slutade före dig ${p.nemesis.forlorat} gånger. Du slog tillbaka ${p.nemesis.vunnit}.`}>
+            <SlideBlock
+              kicker="Din nemesis i år"
+              footer={
+                p.nemesis.vunnit === 0
+                  ? `Slutade före dig ${p.nemesis.forlorat} gånger av ${p.nemesis.forlorat}. Inte en enda revansch.`
+                  : `Slutade före dig ${p.nemesis.forlorat} gånger. Du slog tillbaka ${p.nemesis.vunnit}.`
+              }
+            >
               <div className="text-6xl font-black leading-none">😈 {p.nemesis.spelare}</div>
             </SlideBlock>
           )}
@@ -343,7 +369,7 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
             <SlideBlock
               kicker="Ditt favoritoffer"
               delay={1400}
-              footer={`${p.favoritoffer.vunnit}–${p.favoritoffer.forlorat} i inbördes möten. Tacksam publik.`}
+              footer={`${p.favoritoffer.vunnit}–${p.favoritoffer.forlorat} i inbördes möten. ${p.favoritoffer.forlorat === 0 ? "Total dominans." : "Tacksam publik."}`}
             >
               <div className="text-5xl font-black leading-none">🎯 {p.favoritoffer.spelare}</div>
             </SlideBlock>
@@ -353,20 +379,13 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
     })
   }
 
+  if (roasts[1]) s.push(momentSlide(roasts[1], 1))
+
   s.push({
     key: "slag",
     bg: BG.orange,
     content: (
-      <SlideBlock
-        kicker="Du slutade före"
-        footer={
-          p.slagAndel >= 0.6
-            ? "av motståndarna i de tävlingar du spelade. Fruktad."
-            : p.slagAndel >= 0.45
-              ? "av motståndarna i de tävlingar du spelade. Mitt i smeten."
-              : "av motståndarna i de tävlingar du spelade. Det finns utrymme att växa."
-        }
-      >
+      <SlideBlock kicker="Du slutade före" footer={<>av motståndarna i de tävlingar du spelade. {t.slagAndel}</>}>
         <Big>
           <CountUp value={Math.round(p.slagAndel * 100)} suffix=" %" />
         </Big>
@@ -392,26 +411,15 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
   s.push({
     key: "boter",
     bg: p.boterRank === 1 ? BG.pink : BG.black,
-    content:
-      p.boter > 0 ? (
-        <SlideBlock
-          kicker="Till böteskassan bidrog du med"
-          footer={
-            p.boterRank === 1
-              ? "Mest av alla. Kassören hälsar och tackar. 🍻"
-              : `Plats ${p.boterRank} på böteslistan, fördelat på ${p.boterAntal} tävling${p.boterAntal === 1 ? "" : "ar"}.`
-          }
-        >
-          <Big>
-            <CountUp value={p.boter} suffix=" kr" />
-          </Big>
-        </SlideBlock>
-      ) : (
-        <SlideBlock kicker="Böter i år" footer="Inte en krona. Antingen ett helgon eller väldigt bra på att inte åka fast.">
-          <Big>0 kr 😇</Big>
-        </SlideBlock>
-      ),
+    content: (
+      <SlideBlock kicker={p.boter > 0 ? "Till böteskassan bidrog du med" : "Böter i år"} footer={t.boter}>
+        <Big>{p.boter > 0 ? <CountUp value={p.boter} suffix=" kr" /> : "0 kr 😇"}</Big>
+      </SlideBlock>
+    ),
   })
+
+  hype.forEach((m, i) => s.push(momentSlide(m, i)))
+  if (roasts[2]) s.push(momentSlide(roasts[2], 2))
 
   const eloDiff = Math.round(p.eloSlut - p.eloStart)
   s.push({
@@ -422,8 +430,7 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
         kicker="Din Elo-rating"
         footer={
           <>
-            {eloDiff >= 0 ? `+${eloDiff}` : eloDiff} under säsongen (från {Math.round(p.eloStart)}). Plats {p.eloRankSlut} i
-            tourens ranking.
+            {eloDiff >= 0 ? `+${eloDiff}` : eloDiff} under säsongen, plats {p.eloRankSlut} i tourens ranking. {t.elo}
           </>
         }
       >
@@ -451,15 +458,15 @@ function playerSlides(p: WrappedStats, fullName: string | null): StorySlide[] {
     key: "summary",
     bg: BG.black,
     content: null,
-    shareNode: (ref) => <PlayerSummaryCard ref={ref} p={p} fullName={fullName} />,
+    shareNode: (ref) => <PlayerSummaryCard ref={ref} p={p} fullName={fullName} roast={topRoast?.oneLiner ?? null} />,
     onShare: (node) => shareElementAsImage(node, `wrapped-${y}-${p.spelare.toLowerCase()}.png`, `Odds on Tour Wrapped ${y}`),
   })
 
   return s
 }
 
-const PlayerSummaryCard = forwardRef<HTMLDivElement, { p: WrappedStats; fullName: string | null }>(
-  function PlayerSummaryCard({ p, fullName }, ref) {
+const PlayerSummaryCard = forwardRef<HTMLDivElement, { p: WrappedStats; fullName: string | null; roast: string | null }>(
+  function PlayerSummaryCard({ p, fullName, roast }, ref) {
     const rows: Array<[string, string]> = [
       ["Grundserien", `#${p.seriePlacering} · ${p.poang} p`],
       ["Segrar / pall", `${p.vinster} / ${p.pallplatser}`],
@@ -498,6 +505,12 @@ const PlayerSummaryCard = forwardRef<HTMLDivElement, { p: WrappedStats; fullName
               </div>
             ))}
           </div>
+          {roast && (
+            <div className="mt-3 rounded-xl bg-[#dc2626]/80 px-3 py-2.5">
+              <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/80">🔥 Årets roast</div>
+              <div className="font-extrabold">{roast}</div>
+            </div>
+          )}
           <div className="mt-5 text-center text-xs font-semibold text-white/60">oddsontour.se/wrapped</div>
         </div>
       </div>
@@ -505,8 +518,14 @@ const PlayerSummaryCard = forwardRef<HTMLDivElement, { p: WrappedStats; fullName
   }
 )
 
-function tourSlides(t: TourWrapped): StorySlide[] {
+function tourSlides(t: TourWrapped, players: WrappedStats[]): StorySlide[] {
   const s: StorySlide[] = []
+  // Tourens tre vassaste roasts, max en per spelare
+  const topRoasts = players
+    .map((p) => ({ spelare: p.spelare, m: buildMoments(p).find((x) => x.tone === "roast") }))
+    .filter((x): x is { spelare: string; m: Moment } => !!x.m)
+    .sort((a, b) => b.m.score - a.m.score)
+    .slice(0, 3)
   s.push({
     key: "t-intro",
     bg: BG.green,
@@ -585,6 +604,54 @@ function tourSlides(t: TourWrapped): StorySlide[] {
       content: (
         <SlideBlock kicker="Årets klättrare" footer={`+${Math.round(t.storstaKlattrare.elo)} Elo-poäng under säsongen.`}>
           <Big>{t.storstaKlattrare.spelare}</Big>
+        </SlideBlock>
+      ),
+    })
+  }
+  if (topRoasts.length) {
+    s.push({
+      key: "t-roast",
+      bg: BG.red,
+      content: (
+        <SlideBlock kicker="🔥 Årets roast-topplista" footer="Allt med kärlek. Mestadels.">
+          <div className="flex flex-col gap-4">
+            {topRoasts.map((r, i) => (
+              <div
+                key={r.spelare}
+                className="animate-in fade-in slide-in-from-left-4 fill-mode-both flex items-center gap-4 rounded-2xl bg-white/10 p-4 duration-700"
+                style={{ animationDelay: `${400 + i * 500}ms` }}
+              >
+                <div className="text-4xl">{r.m.emoji}</div>
+                <div>
+                  <div className="text-2xl font-black leading-tight">{r.spelare}</div>
+                  <div className="text-white/85">{r.m.oneLiner}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </SlideBlock>
+      ),
+    })
+  }
+  const titled = players.filter((p) => !p.mastare)
+  if (titled.length) {
+    s.push({
+      key: "t-titlar",
+      bg: BG.purple,
+      content: (
+        <SlideBlock kicker="Årets titlar">
+          <div className="grid grid-cols-1 gap-2">
+            {titled.map((p, i) => (
+              <div
+                key={p.spelare}
+                className="animate-in fade-in fill-mode-both flex items-baseline justify-between gap-3 border-b border-white/15 pb-2 duration-500"
+                style={{ animationDelay: `${300 + i * 180}ms` }}
+              >
+                <span className="text-xl font-black">{p.spelare}</span>
+                <span className="text-right font-semibold text-[#f6d365]">{p.titel.namn}</span>
+              </div>
+            ))}
+          </div>
         </SlideBlock>
       ),
     })

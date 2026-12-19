@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
-import { ChevronLeft, ChevronRight, Pause, Play, Share2, X } from "lucide-react"
+import { ChevronLeft, ChevronRight, Pause, Play, Share2, Volume2, VolumeX, X } from "lucide-react"
+import { wrappedMusic } from "@/lib/wrapped-music"
 import { cn } from "@/lib/utils"
 
 export type StorySlide = {
@@ -32,6 +33,23 @@ export function StoryViewer({
   const [sharing, setSharing] = useState(false)
   const shareRef = useRef<HTMLDivElement | null>(null)
   const holdRef = useRef(false)
+
+  const music = wrappedMusic()
+  const [soundOn, setSoundOn] = useState(() => music.active && !music.muted)
+
+  // Musiken stannar när storyn stängs
+  useEffect(() => () => music.stop(), [music])
+
+  const toggleSound = () => {
+    if (!music.active) {
+      music.setMuted(false)
+      music.start()
+      setSoundOn(true)
+    } else {
+      music.setMuted(!music.muted)
+      setSoundOn(!music.muted)
+    }
+  }
 
   const slide = slides[index]
   const isLast = index === slides.length - 1
@@ -111,6 +129,14 @@ export function StoryViewer({
         <div className="relative z-20 flex items-center justify-between px-4 pt-3 text-white">
           <span className="text-xs font-bold uppercase tracking-[0.18em] text-white/80">{title}</span>
           <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={toggleSound}
+              className="rounded-full p-2 hover:bg-white/15"
+              aria-label={soundOn ? "Stäng av ljud" : "Slå på ljud"}
+            >
+              {soundOn ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
+            </button>
             {!isLast && (
               <button
                 type="button"

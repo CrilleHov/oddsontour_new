@@ -3,9 +3,9 @@
 import { useEffect, useMemo, useState } from "react"
 import { createClient } from "@/lib/supabase/client"
 import type { StatsCompetition, StatsFee, StatsLBRow, StatsWinner } from "@/lib/season-stats"
-import type { TourData, TourPlayer } from "@/lib/tour-analytics"
+import type { FineRule, TourData, TourPlayer } from "@/lib/tour-analytics"
 
-const EMPTY: TourData = { lbRows: [], competitions: [], fees: [], players: [], winners: [] }
+const EMPTY: TourData = { lbRows: [], competitions: [], fees: [], players: [], winners: [], fineRules: [] }
 
 /** Hämtar allt som Wrapped, Odds och Spelarkort behöver i ett svep. */
 export function useTourData() {
@@ -18,7 +18,7 @@ export function useTourData() {
     let cancelled = false
 
     async function load() {
-      const [lbRes, compRes, feeRes, playerRes, winRes] = await Promise.all([
+      const [lbRes, compRes, feeRes, playerRes, winRes, rulesRes] = await Promise.all([
         supabase
           .from("leaderboard")
           .select("tavling:tävling, spelare, poang:poäng, placering, antal_spelare, motPar:mot_par")
@@ -40,6 +40,10 @@ export function useTourData() {
           .from("historiska_vinnare")
           .select("spelarnamn, ar, final")
           .returns<StatsWinner[]>(),
+        supabase
+          .from("fees_regler")
+          .select("spelare, ar, tavling_datum, regel, antal, belopp")
+          .returns<FineRule[]>(),
       ])
 
       if (cancelled) return
@@ -54,6 +58,12 @@ export function useTourData() {
         fees: (feeRes.data ?? []).map((f) => ({ ...f, belopp: Number(f.belopp ?? 0) })),
         players: playerRes.data ?? [],
         winners: winRes.data ?? [],
+        // Specificerade böter är en bonus – saknas vyn fungerar allt ändå
+        fineRules: (rulesRes.data ?? []).map((f) => ({
+          ...f,
+          antal: Number(f.antal ?? 0),
+          belopp: Number(f.belopp ?? 0),
+        })),
       })
       setLoading(false)
     }

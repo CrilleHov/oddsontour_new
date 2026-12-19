@@ -1,4 +1,5 @@
 import { compareDateStrings, isMajor, toDate, yearFromDate } from "@/lib/dates"
+import { assignTitles } from "@/lib/wrapped-roast"
 import {
   buildStandings,
   normalizeMissingPar,
@@ -20,12 +21,23 @@ export type TourPlayer = {
   aktiv: number | boolean | null
 }
 
+export type FineRule = {
+  spelare: string
+  ar: number | null
+  tavling_datum: string | null
+  regel: string
+  antal: number
+  belopp: number
+}
+
 export type TourData = {
   lbRows: StatsLBRow[]
   competitions: StatsCompetition[]
   fees: StatsFee[]
   players: TourPlayer[]
   winners: StatsWinner[]
+  /** Specificerade böter (vyn fees_regler) – finns bara för vissa tävlingar */
+  fineRules?: FineRule[]
 }
 
 /** En spelad runda, berikad med tävlingsinfo och score relativt fältet. */
@@ -632,6 +644,42 @@ export type WrappedStats = {
   mastare: boolean
   titel: { namn: string; beskrivning: string }
   placeringar: Array<{ datum: string; placering: number; antal: number; bana: string | null }>
+  extra: WrappedExtra
+}
+
+export type RelRound = {
+  datum: string
+  bana: string | null
+  motPar: number
+  rel: number
+  placering: number
+  antal: number
+}
+
+/** Extra statistik som driver de personliga (och elaka) texterna. */
+export type WrappedExtra = {
+  sistaPlatser: number
+  andraPlatser: number
+  fjardePlatser: number
+  treaPlatser: number
+  samstaRel: RelRound | null
+  bastaRel: RelRound | null
+  majorSnitt: number | null
+  ovrigaSnitt: number | null
+  majorAntal: number
+  forstaHalvan: number | null
+  andraHalvan: number | null
+  placSpridning: number
+  streck: number
+  streckMax: { antal: number; datum: string | null } | null
+  specialBoter: Array<{ regel: string; antal: number; belopp: number }>
+  dyrasteTavling: { datum: string; belopp: number } | null
+  torka: { tavlingarSedanSeger: number; senasteSeger: string | null; karriarSegrar: number; karriarTavlingar: number }
+  karriarNemesis: { spelare: string; vunnit: number; forlorat: number } | null
+  samstaBana: { bana: string; snittPlac: number; rundor: number } | null
+  slagenAvJumbon: { spelare: string; ganger: number } | null
+  poangForraAret: number | null
+  fullFalt: number
 }
 
 export type TourWrapped = {
@@ -646,27 +694,6 @@ export type TourWrapped = {
   storstaKlattrare: { spelare: string; elo: number } | null
   majors: number
   spelare: number
-}
-
-function pickTitle(s: Omit<WrappedStats, "titel">, field: Array<Omit<WrappedStats, "titel">>) {
-  const maxBy = (fn: (x: Omit<WrappedStats, "titel">) => number) =>
-    field.reduce((best, x) => (fn(x) > fn(best) ? x : best), field[0])
-
-  if (s.mastare) return { namn: "Årets mästare", beskrivning: "Ingen kan ta det här ifrån dig. Gravyr nästa." }
-  if (s.vinster >= 2 && maxBy((x) => x.vinster).spelare === s.spelare)
-    return { namn: "Seriemördaren", beskrivning: "Flest segrar på hela touren. Brutalt." }
-  if (s.boter > 0 && s.boterRank === 1)
-    return { namn: "Bötesmagneten", beskrivning: "Böteskassan tackar för ditt generösa bidrag." }
-  if (s.forraAret && s.forraAret.seriePlacering - s.seriePlacering >= 3)
-    return { namn: "Comeback Kid", beskrivning: "Från botten till toppen – nästan i alla fall." }
-  if (s.pallsvit >= 3) return { namn: "Pallkungen", beskrivning: `${s.pallsvit} raka pallplatser. Respekt.` }
-  if (s.eloSlut - s.eloStart >= 40) return { namn: "Raketen", beskrivning: "Ingen klättrade mer i rankingen i år." }
-  if (s.tavlingar === s.tavlingarTotalt && s.tavlingar >= 4)
-    return { namn: "Järnmannen", beskrivning: "Spelade varenda tävling. Trogen till tusen." }
-  if (s.snittPlac <= 3.5) return { namn: "Mr Consistent", beskrivning: "Alltid där uppe. Alltid ett hot." }
-  if (s.vinster >= 1) return { namn: "Vinnaren", beskrivning: "En seger är en seger. Ingen kan ta den." }
-  if (s.seriePlacering === s.serieAntal) return { namn: "Rött ljus", beskrivning: "Någon måste hålla i lyktan. Nästa år vänder det." }
-  return { namn: "Kämpen", beskrivning: "Ett år av slit, svett och ett och annat birdie." }
 }
 
 export function computeWrapped(data: TourData, year: number): {
@@ -712,6 +739,130 @@ export function computeWrapped(data: TourData, year: number): {
       .sort((a, b) => b[1] - a[1])
       .map(([k], i) => [k, i + 1])
   )
+
+  // Karriär och bötesdetaljer till de personliga texterna
+  const careerRounds = rounds.filter((r) => r.ar <= year)
+  const careerByDate = new Map(groupByDate(careerRounds))
+  const rules = (data.fineRules ?? []).filter((f) => Number(f.ar) === year)
+  const seriesLast = standings.at(-1)?.spelare ?? null
+  const activeThisYear = new Set(standings.map((x) => x.spelare))
+  const isStreck = (regel: string) => /streck|0 poäng/i.test(regel)
+  const avg = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null)
+
+  function buildExtra(spelare: string, own: Round[]): WrappedExtra {
+    const toRel = (r: Round): RelRound => ({
+      datum: r.datum,
+      bana: r.bana,
+      motPar: r.motPar as number,
+      rel: r.rel as number,
+      placering: r.placering,
+      antal: r.antal,
+    })
+    const relRounds = own.filter((r) => r.rel !== null && r.motPar !== null)
+    const worstRel = relRounds.reduce<Round | null>((b, r) => (!b || (r.rel as number) > (b.rel as number) ? r : b), null)
+    const bestRel = relRounds.reduce<Round | null>((b, r) => (!b || (r.rel as number) < (b.rel as number) ? r : b), null)
+
+    const majors = own.filter((r) => r.major)
+    const others = own.filter((r) => !r.major)
+    const half = Math.floor(own.length / 2)
+    const rel = own.map((r) => r.relPlac)
+    const m = avg(rel) ?? 0
+    const sd = rel.length > 1 ? Math.sqrt(rel.reduce((a, x) => a + (x - m) ** 2, 0) / (rel.length - 1)) : 0
+
+    const myRules = rules.filter((f) => f.spelare === spelare)
+    const streckRows = myRules.filter((f) => isStreck(f.regel))
+    const streck = streckRows.reduce((a, f) => a + Number(f.antal ?? 0), 0)
+    const streckMaxRow = streckRows.reduce<FineRule | null>((b, f) => (!b || f.antal > b.antal ? f : b), null)
+    const special = new Map<string, { antal: number; belopp: number }>()
+    for (const f of myRules.filter((f) => !isStreck(f.regel))) {
+      const cur = special.get(f.regel) ?? { antal: 0, belopp: 0 }
+      cur.antal += Number(f.antal ?? 0)
+      cur.belopp += Number(f.belopp ?? 0)
+      special.set(f.regel, cur)
+    }
+    const feeByComp = new Map<string, number>()
+    for (const f of yearFees.filter((f) => f.spelare === spelare && f.tavling_datum)) {
+      feeByComp.set(f.tavling_datum as string, (feeByComp.get(f.tavling_datum as string) ?? 0) + f.belopp)
+    }
+    const dyrast = Array.from(feeByComp.entries()).sort((a, b) => b[1] - a[1])[0]
+
+    // Segertorka över hela karriären fram till årets slut
+    const career = careerRounds.filter((r) => r.spelare === spelare)
+    let sinceWin = 0
+    let lastWin: string | null = null
+    for (const r of career) {
+      if (r.placering === 1) {
+        sinceWin = 0
+        lastWin = r.datum
+      } else sinceWin++
+    }
+
+    // Karriärens nemesis (minst 5 möten)
+    const h2h = new Map<string, { w: number; l: number }>()
+    for (const r of career) {
+      for (const o of careerByDate.get(r.datum) ?? []) {
+        if (o.spelare === spelare) continue
+        const cur = h2h.get(o.spelare) ?? { w: 0, l: 0 }
+        if (r.placering < o.placering) cur.w++
+        else if (r.placering > o.placering) cur.l++
+        h2h.set(o.spelare, cur)
+      }
+    }
+    const nem = Array.from(h2h.entries())
+      .filter(([name, v]) => activeThisYear.has(name) && v.w + v.l >= 5 && v.l > v.w)
+      .sort((a, b) => b[1].l / (b[1].w + b[1].l) - a[1].l / (a[1].w + a[1].l))[0]
+
+    // Sämsta bana i år
+    const courses = new Map<string, { sum: number; n: number }>()
+    for (const r of own) {
+      if (!r.bana) continue
+      const cur = courses.get(r.bana) ?? { sum: 0, n: 0 }
+      cur.sum += r.placering
+      cur.n++
+      courses.set(r.bana, cur)
+    }
+    const courseList = Array.from(courses.entries()).map(([bana, v]) => ({ bana, snittPlac: v.sum / v.n, rundor: v.n }))
+    const worstCourse = courseList.length >= 2 ? [...courseList].sort((a, b) => b.snittPlac - a.snittPlac)[0] : null
+
+    // Hur ofta slutade man bakom seriens jumbo?
+    let behindLast = 0
+    if (seriesLast && seriesLast !== spelare) {
+      for (const r of own) {
+        const o = (byDate.get(r.datum) ?? []).find((x) => x.spelare === seriesLast)
+        if (o && o.placering < r.placering) behindLast++
+      }
+    }
+
+    return {
+      sistaPlatser: own.filter((r) => r.placering === r.antal && r.antal > 1).length,
+      andraPlatser: own.filter((r) => r.placering === 2).length,
+      fjardePlatser: own.filter((r) => r.placering === 4).length,
+      treaPlatser: own.filter((r) => r.placering === 3).length,
+      samstaRel: worstRel ? toRel(worstRel) : null,
+      bastaRel: bestRel ? toRel(bestRel) : null,
+      majorSnitt: avg(majors.map((r) => r.relPlac)),
+      ovrigaSnitt: avg(others.map((r) => r.relPlac)),
+      majorAntal: majors.length,
+      forstaHalvan: own.length >= 4 ? avg(own.slice(0, half).map((r) => r.relPlac)) : null,
+      andraHalvan: own.length >= 4 ? avg(own.slice(half).map((r) => r.relPlac)) : null,
+      placSpridning: sd,
+      streck,
+      streckMax: streckMaxRow ? { antal: streckMaxRow.antal, datum: streckMaxRow.tavling_datum } : null,
+      specialBoter: Array.from(special.entries()).map(([regel, v]) => ({ regel, ...v })),
+      dyrasteTavling: dyrast ? { datum: dyrast[0], belopp: dyrast[1] } : null,
+      torka: {
+        tavlingarSedanSeger: sinceWin,
+        senasteSeger: lastWin,
+        karriarSegrar: career.filter((r) => r.placering === 1).length,
+        karriarTavlingar: career.length,
+      },
+      karriarNemesis: nem ? { spelare: nem[0], vunnit: nem[1].w, forlorat: nem[1].l } : null,
+      samstaBana: worstCourse,
+      slagenAvJumbon: seriesLast && behindLast > 0 ? { spelare: seriesLast, ganger: behindLast } : null,
+      poangForraAret: prevStandings.find((x) => x.spelare === spelare)?.poang ?? null,
+      fullFalt: standings.length,
+    }
+  }
 
   const base = standings.map((st, idx) => {
     const own = yearRounds.filter((r) => r.spelare === st.spelare)
@@ -806,10 +957,12 @@ export function computeWrapped(data: TourData, year: number): {
           : null,
       mastare: champion === st.spelare,
       placeringar: own.map((r) => ({ datum: r.datum, placering: r.placering, antal: r.antal, bana: r.bana })),
+      extra: buildExtra(st.spelare, own),
     }
   })
 
-  const players: WrappedStats[] = base.map((s) => ({ ...s, titel: pickTitle(s, base) }))
+  const titles = assignTitles(base)
+  const players: WrappedStats[] = base.map((s) => ({ ...s, titel: titles.get(s.spelare)! }))
 
   const bestOverall = yearRounds
     .filter((r) => r.motPar !== null)
