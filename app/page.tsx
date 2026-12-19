@@ -26,6 +26,9 @@ import {
   Swords,
   BarChart3,
   Sparkles,
+  Gift,
+  Dices,
+  IdCard,
 } from "lucide-react"
 import { isCompetitionCompleted } from "@/lib/competition-status"
 import {
@@ -623,6 +626,9 @@ export default function HomePage() {
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <QuickLink href="/wrapped" icon={Gift} title="Wrapped" desc="Din säsong i siffror – dela den" />
+          <QuickLink href="/odds" icon={Dices} title="Odds & ranking" desc="Elo-ranking och odds inför nästa tävling" />
+          <QuickLink href="/kort" icon={IdCard} title="Spelarkort" desc="FIFA-kort med betyg för alla spelare" />
           <QuickLink href="/leaderboard" icon={Trophy} title="Leaderboard" desc="Poängställning och utveckling" />
           <QuickLink href="/spelschema" icon={CalendarDays} title="Spelschema" desc="Deltävlingar per år" />
           <QuickLink href="/boter" icon={Banknote} title="Böteskassa" desc="Böter, total och per spelare" />

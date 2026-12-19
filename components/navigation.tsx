@@ -6,6 +6,9 @@ import { usePathname } from "next/navigation"
 import { useEffect, useMemo, useState } from "react"
 import {
   Banknote,
+  Dices,
+  Gift,
+  IdCard,
   BarChart3,
   Sparkles,
   BookOpen,
@@ -34,6 +37,9 @@ const mainLinks = [
 ]
 
 const moreLinks = [
+  { href: "/wrapped", label: "Wrapped", icon: Gift },
+  { href: "/odds", label: "Odds & ranking", icon: Dices },
+  { href: "/kort", label: "Spelarkort", icon: IdCard },
   { href: "/sasong", label: "Säsongssammanfattning", icon: Sparkles },
   { href: "/banor", label: "Banstatistik", icon: MapPin },
   { href: "/hth", label: "Head-to-Head", icon: Swords },
