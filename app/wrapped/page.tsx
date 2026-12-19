@@ -203,7 +203,7 @@ function placeColor(p: number) {
 
 function MomentSlide({ m, delay = 0 }: { m: Moment; delay?: number }) {
   return (
-    <SlideBlock kicker={`${m.tone === "roast" ? "🔥 Roast" : "⭐ Hyllning"} · ${m.kicker}`} footer={m.body} delay={delay}>
+    <SlideBlock kicker={m.kicker} footer={m.body} delay={delay}>
       <div className="mb-3 text-7xl">{m.emoji}</div>
       <div className="text-6xl font-black leading-[0.95] tracking-tight break-words sm:text-7xl">{m.headline}</div>
     </SlideBlock>
@@ -507,7 +507,7 @@ const PlayerSummaryCard = forwardRef<HTMLDivElement, { p: WrappedStats; fullName
           </div>
           {roast && (
             <div className="mt-3 rounded-xl bg-[#dc2626]/80 px-3 py-2.5">
-              <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/80">🔥 Årets roast</div>
+              <div className="text-[10px] font-bold uppercase tracking-[0.18em] text-white/80">Det här minns alla</div>
               <div className="font-extrabold">{roast}</div>
             </div>
           )}
@@ -613,7 +613,7 @@ function tourSlides(t: TourWrapped, players: WrappedStats[]): StorySlide[] {
       key: "t-roast",
       bg: BG.red,
       content: (
-        <SlideBlock kicker="🔥 Årets roast-topplista" footer="Allt med kärlek. Mestadels.">
+        <SlideBlock kicker="Årets mest minnesvärda ögonblick" footer="Allt med kärlek. Mestadels.">
           <div className="flex flex-col gap-4">
             {topRoasts.map((r, i) => (
               <div
